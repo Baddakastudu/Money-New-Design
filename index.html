@@ -46,7 +46,7 @@ window.__mdmSync={
   save(){ if(window.__mdmExp){ window.__mdmSync.markSaved(); window.__mdmExp.cloud(); } },
   async copy(){ if(!window.__mdmExp) return; const ok=await window.__mdmExp.copy(); if(ok) window.__mdmSync.markSaved(); return ok; }
 };
-window.__mdMobile={ version:"1.2" };
+window.__mdMobile={ version:"1.3" };
 })();
 
 </script>
@@ -1693,6 +1693,7 @@ $('dsave').onclick=()=>{const c=dayCalc();if(c.err){$('derr').textContent=c.err;
  $('dlg').close();save();run()};
 function args(){const[y,m]=S.mon.split('-').map(Number),st=Date.UTC(y,m-2,19),en=Date.UTC(y,m-1,18);let dO=0,nO=0,aO=0;for(const k in S.ot){const o=S.ot[k];if(o.pay!='wait'&&(o.pay||pmOf(k))==S.mon){dO+=o.d||0;nO+=o.n||0;aO+=o.a||0}}
  return{year:y,month:m,group:S.G,sh:S.sh,basic:basicFor(S.mon),basicAt:t=>basicFor(iso(t).slice(0,7)),otDays:S.ot,wt:S.wt||{},otBasic:S.otb||0,leave:S.leave,holidays:new Set(S.hol),rest:new Set(S.rest),ram:[S.rs,S.re],skip:S.skip,dayOT:dO,aftOT:aO,nightOT:nO,extra:S.ext,ded:S.ded,div:S.div,...md()}}
+window.__mdmPlan={sync:list=>{let ch=false;const key=x=>String(x||'').toLowerCase().replace(/[^a-z0-9]/g,''),bare=n=>key(String(n||'').replace(/••\d+/,''));const one=(arr,kind,a,nCards)=>{let e=arr.find(x=>x.sms===a.id);if(!e){e=arr.find(x=>!x.sms&&key(x.name)&&(key(x.name)===key(a.name)||(bare(a.name)&&(bare(a.name).includes(key(x.name))||key(x.name).includes(bare(a.name))))));if(!e&&kind==='card'&&nCards===1){const u=arr.filter(x=>!x.sms);if(u.length===1)e=u[0];}if(e){e.sms=a.id;ch=true;}}if(!e){const id=kind+'-'+Date.now()+'-'+Math.random().toString(36).slice(2,7);e=kind==='card'?{id,name:a.name,limit:''}:{id,name:a.name};e.sms=a.id;arr.push(e);ch=true;}if(e.name!==a.name){e.name=a.name;ch=true;}};const nC=list.filter(a=>a.isCard).length;list.forEach(a=>one(a.isCard?S.cards:S.acc,a.isCard?'card':'account',a,nC));if(ch){save();renderAccounts();renderCards();run();}return ch;}};
 window.__mdmPay={mon:()=>S.mon,predict:m=>{const k=S.mon,had=!!S.monthData[m];try{S.mon=m;const r=calc(args());const x=md();return{net:r.net,after:r.net-(x.bankloan||0)-(x.rent||0)}}catch(e){return null}finally{if(!had)delete S.monthData[m];S.mon=k}}};
 function run(){const[y,m]=S.mon.split('-').map(Number);if(!y)return;
  const a=args(),dO=a.dayOT,aO=a.aftOT,nO=a.nightOT,basic=a.basic,r=calc(a);
@@ -1930,8 +1931,8 @@ function nuPlanRefs(){ if(!window.__nuBefore||!window.__nuMatch) return;
   const lab=B.received?"Before salary":"Now · salary not credited yet";
   const ref=(a,input,extra)=>{ const d=nuEl("","nu-ref",`<span class="k">${lab}</span><b>${a.bal==null?"—":f3(a.bal)}</b><small>KWD${a.asOf?" · SMS "+when(a):""}${extra||""}</small>${a.bal!=null?`<button type="button" class="nu-use">Use</button>`:""}`);
     const u=d.querySelector(".nu-use"); if(u) u.onclick=()=>{ input.value=(+a.bal).toFixed(3); input.dispatchEvent(new Event("input",{bubbles:true})); input.dispatchEvent(new Event("change",{bubbles:true})); }; return d; };
-  S.acc.forEach(c=>{ const inp=$("op_"+c.id); if(!inp||inp.parentNode.querySelector(".nu-ref")) return; const a=window.__nuMatch(c.name,B.list,false); if(a) inp.after(ref(a,inp)); });
-  S.cards.forEach(c=>{ const inp=$("cr_"+c.id); if(!inp) return; const row=inp.closest(".entry-main"); if(!row||row.querySelector(".nu-ref")) return; const a=window.__nuMatch(c.name,B.list,true);
+  S.acc.forEach(c=>{ const inp=$("op_"+c.id); if(!inp||inp.parentNode.querySelector(".nu-ref")) return; const a=(c.sms&&B.list.find(x=>x.id===c.sms))||window.__nuMatch(c.name,B.list,false); if(a) inp.after(ref(a,inp)); });
+  S.cards.forEach(c=>{ const inp=$("cr_"+c.id); if(!inp) return; const row=inp.closest(".entry-main"); if(!row||row.querySelector(".nu-ref")) return; const a=(c.sms&&B.list.find(x=>x.id===c.sms))||window.__nuMatch(c.name,B.list,true);
     if(a){ const lim=+c.limit||0; row.appendChild(ref(a,inp,lim&&a.bal!=null?" · to pay "+f3(Math.max(0,lim-a.bal)):"")); } });
 }
 { const _ra=renderAccounts; renderAccounts=function(){ _ra(); try{ nuPlanRefs(); }catch(e){} }; }
@@ -3323,7 +3324,7 @@ async function saveToICloud(){
   const url="shortcuts://run-shortcut?name="+encodeURIComponent("Save Expenses");
   try{ (window.top&&window.top!==window?window.top:window).location.href=url; }catch(e){ location.href=url; }
 }
-window.__mdmExp={load:()=>$("file").click(),cloud:()=>saveToICloud(),copy:()=>shareJSON(JSON.stringify(buildAll(),null,2),"expense_data.json"),info:()=>({sms:new Set(logMessages.map(msgKey)).size})};
+window.__mdmExp={load:()=>$("file").click(),cloud:()=>saveToICloud(),copy:()=>shareJSON(JSON.stringify(buildAll(),null,2),"expense_data.json"),info:()=>({sms:new Set(logMessages.map(msgKey)).size}),accounts:()=>accountList().map(id=>({id,isCard:id.startsWith("card"),name:acctName(id),custom:!!(S.accounts[id]&&S.accounts[id].name)})),rename:(id,v)=>{v=norm(v||"");if(v)S.accounts[id]={name:v};else delete S.accounts[id];saveSettings();render();}};
 /* ---------- start ---------- */
 (function(){
   const el=$("embedded"), raw=el.textContent.trim(), U="_"+"_", f=el.dataset.from, t=el.dataset.to;
@@ -3494,7 +3495,7 @@ const dShort=d=>d.getDate()+" "+MONS[d.getMonth()];
 const day0=d=>new Date(d.getFullYear(),d.getMonth(),d.getDate());
 const textOn=hex=>{const n=parseInt(String(hex).slice(1),16);return (0.299*(n>>16)+0.587*(n>>8&255)+0.114*(n&255))/255>.6?"#1c1c1e":"#fff"};
 function toast(m){const t=$d("toast");t.textContent=m;t.classList.add("on");clearTimeout(t._h);t._h=setTimeout(()=>t.classList.remove("on"),3200);}
-$d("verTag").textContent="Mobile 1.2 · on this iPhone";
+$d("verTag").textContent="Mobile 1.3 · on this iPhone";
 
 /* ---------- engines ---------- */
 const payReady=()=>{try{return !!(PAY&&localStorage.getItem("shiftpay")&&Object.keys(PAY.S.fy||{}).length)}catch(e){return false}};
@@ -3788,7 +3789,7 @@ const KICK={overview:"Control room",salary:"Duty & pay",leaves:"Leave & overtime
 /* ---------- status strip + dock ---------- */
 function nuChrome(){
   const strip=document.createElement("header"); strip.id="nuStrip"; strip.className="nu-strip";
-  strip.innerHTML=`<div class="nu-brand"><span class="nu-mark"><i></i><i></i><i></i></span><b>MONEY<span>DESK</span></b><em>M1.2</em></div>
+  strip.innerHTML=`<div class="nu-brand"><span class="nu-mark"><i></i><i></i><i></i></span><b>MONEY<span>DESK</span></b><em>M1.3</em></div>
    <div class="nu-month"><button type="button" id="nuPrev" aria-label="Previous month">‹</button><div><b id="nuMon">—</b><small>payroll month</small></div><button type="button" id="nuNext" aria-label="Next month">›</button></div>
    <div class="nu-shift" id="nuShift"></div>
    <div class="nu-sp"></div>
@@ -4114,6 +4115,10 @@ window.__desk={go,setMonth,get month(){return M},renderOverview};
 .mdm-arr-acts .btn.alt{background:var(--panel3,var(--panel));color:var(--ink);border:1px solid var(--line)}
 .mdm-arr-acts .btn:not(.alt){background:var(--cyan);color:#04221f;border:0}
 
+.mdm-arr li .ed{width:34px;color:var(--cyan)}
+.mdm-arr li .mdm-ren{flex:1;min-width:0;height:36px;padding:0 10px;border:1px solid color-mix(in srgb,var(--cyan) 50%,var(--line));border-radius:10px;background:var(--bg);color:var(--ink);font:500 16px var(--ui)}
+.mdm-arr li .ok{width:44px;background:var(--cyan);color:#04221f;border:0}
+
 </style>
 <script>
 /* ===== Money Desk Mobile · phone extras =====
@@ -4334,13 +4339,18 @@ const ovEl=document.getElementById("ov");
 if(ovEl) ovEl.addEventListener("click",e=>{ const k=e.target.closest(".nu-kpi"); if(!k) return; const l=(k.querySelector(".lab")||{}).textContent||"";
   if(/salary/i.test(l)){ e.preventDefault(); e.stopPropagation(); window.__mdmPayView(); } },true);
 const markTiles=()=>{ document.querySelectorAll("#ov .nu-kpi").forEach(k=>{ const l=(k.querySelector(".lab")||{}).textContent||""; k.classList.toggle("mdm-tap",/salary/i.test(l)); }); };
+/* Plan: the same accounts and cards as Today (from the bank SMS), linked automatically */
+const planSync=()=>{ if(!window.__mdmExp||!window.__mdmExp.accounts||!window.__mdmPlan) return; const L=window.__mdmExp.accounts(); if(!L.length) return;
+  const sig=JSON.stringify(L.map(a=>[a.id,a.name])); if(planSync.sig===sig&&curPage()!=="expend") return; planSync.sig=sig;
+  try{ window.__mdmPlan.sync(L.map(a=>({id:a.id,isCard:a.isCard,name:a.name}))); }catch(e){} };
+
 /* Today: choose the order of the account cards and the month boxes (kept on this iPhone only) */
 const ORD_KEY="desk_today_order";
-const keyOf=el=>{ const t=(el.querySelector(".tag")||{}).textContent||""; const l=((el.querySelector(".lab")||{}).textContent||"").replace(/\s+/g," ").trim();
-  return el.classList.contains("nu-acct")?"a:"+(t.trim()||l):"k:"+(t.trim()||l); };
-const nameOf=el=>{ const l=((el.querySelector(".lab")||{}).childNodes[0]||{}).textContent||(el.querySelector(".lab")||{}).textContent||"";
-  const t=((el.querySelector(".tag")||{}).textContent||"").trim(); return (l.replace(/\s+/g," ").trim()||"Box")+(el.classList.contains("nu-acct")&&/\d/.test(t)?" · "+t.replace(/^(ACCOUNT|CARD)\s*/,""):""); };
-const getOrd=()=>{ try{ return JSON.parse(localStorage.getItem(ORD_KEY)||"[]"); }catch(e){ return []; } };
+const accIdOf=el=>{ const t=((el.querySelector(".tag")||{}).textContent||"").trim(); const d=(t.match(/(\d{2,})/)||[])[1]; return (/^CARD/i.test(t)?"card":"acct")+":"+(d||"?"); };
+const keyOf=el=>{ if(el.classList.contains("nu-acct")) return "a:"+accIdOf(el); const t=(el.querySelector(".tag")||{}).textContent||""; const l=((el.querySelector(".lab")||{}).textContent||"").replace(/\s+/g," ").trim(); return "k:"+(t.trim()||l); };
+const nameOf=el=>{ if(el.classList.contains("nu-acct")&&window.__mdmExp&&window.__mdmExp.accounts){ const a=window.__mdmExp.accounts().find(x=>x.id===accIdOf(el)); if(a) return a.name; }
+  return ((el.querySelector(".lab")||{}).textContent||"Box").replace(/\s+/g," ").trim(); };
+const getOrd=()=>{ try{ return JSON.parse(localStorage.getItem(ORD_KEY)||"[]").map(k=>k.replace(/^a:(ACCOUNT|CARD)\s*(?:••(\d+))?$/,(m,t,d)=>"a:"+(t==="CARD"?"card":"acct")+":"+(d||"?"))); }catch(e){ return []; } };
 const arrange=()=>{ const g=ovg(); if(!g) return; const ord=getOrd(); const pos=k=>{ const i=ord.indexOf(k); return i<0?500:i; };
   const ac=g.querySelector(".nu-accts"); if(ac) [...ac.querySelectorAll(".nu-acct")].forEach(el=>el.style.order=pos(keyOf(el)));
   const ks=[...g.querySelectorAll(":scope>.nu-kpi")]; if(!ks.length) return;
@@ -4352,20 +4362,27 @@ const arOpen=v=>{ if(v) arDraw(); arBg.classList.toggle("open",v); ar.classList.
 arBg.onclick=()=>arOpen(false);
 const arDraw=()=>{ const g=ovg(); if(!g) return; const ord=getOrd(); const sort=list=>list.sort((a,b)=>{ const ia=ord.indexOf(a[0]),ib=ord.indexOf(b[0]); return (ia<0?500:ia)-(ib<0?500:ib); });
   const acc=sort([...g.querySelectorAll(".nu-acct")].map(el=>[keyOf(el),nameOf(el)])), kp=sort([...g.querySelectorAll(":scope>.nu-kpi")].map(el=>[keyOf(el),nameOf(el)]));
-  const rows=(L,grp)=>L.map(([k,n],i)=>`<li><span>${n}</span><button type="button" data-k="${k}" data-g="${grp}" data-d="-1" ${i===0?"disabled":""} aria-label="Move up">↑</button><button type="button" data-k="${k}" data-g="${grp}" data-d="1" ${i===L.length-1?"disabled":""} aria-label="Move down">↓</button></li>`).join("");
-  ar.innerHTML=`<h4>Accounts · first is shown first</h4><ul>${rows(acc,"a")}</ul><h4>Month boxes</h4><ul>${rows(kp,"k")}</ul>
+  const esc=x=>String(x).replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+  const rows=(L,grp)=>L.map(([k,n],i)=>`<li>${grp==="a"&&ar.dataset.ed===k?`<input class="mdm-ren" value="${esc(n)}" maxlength="40" aria-label="New name"><button type="button" class="ok" data-ok="${k}" aria-label="Save name">✓</button>`
+    :`<span>${esc(n)}</span>${grp==="a"?`<button type="button" class="ed" data-ed="${k}" aria-label="Rename">✎</button>`:""}<button type="button" data-k="${k}" data-g="${grp}" data-d="-1" ${i===0?"disabled":""} aria-label="Move up">↑</button><button type="button" data-k="${k}" data-g="${grp}" data-d="1" ${i===L.length-1?"disabled":""} aria-label="Move down">↓</button>`}</li>`).join("");
+  ar.innerHTML=`<h4>Accounts · ✎ rename · first is shown first</h4><ul>${rows(acc,"a")}</ul><h4>Month boxes</h4><ul>${rows(kp,"k")}</ul>
    <div class="mdm-arr-acts"><button type="button" class="btn alt" data-r="1">Reset</button><button type="button" class="btn" data-x="1">Done</button></div>`;
   ar.dataset.acc=JSON.stringify(acc.map(x=>x[0])); ar.dataset.kp=JSON.stringify(kp.map(x=>x[0])); };
 ar.addEventListener("click",e=>{ const b=e.target.closest("button"); if(!b) return;
-  if(b.dataset.x){ arOpen(false); return; }
+  if(b.dataset.x){ ar.dataset.ed=""; arOpen(false); return; }
+  if(b.dataset.ed){ ar.dataset.ed=b.dataset.ed; arDraw(); const i=ar.querySelector(".mdm-ren"); if(i){ i.focus(); i.select(); } return; }
+  if(b.dataset.ok){ const i=ar.querySelector(".mdm-ren"); const id=b.dataset.ok.slice(2); ar.dataset.ed="";
+    if(i&&window.__mdmExp&&window.__mdmExp.rename) window.__mdmExp.rename(id,i.value);
+    setTimeout(()=>{ planSync(); if(curPage()==="overview"){ const y=scrollY; window.__mdmGo("overview"); scrollTo(0,y); } arDraw(); arrange(); },150); return; }
   if(b.dataset.r){ try{ localStorage.removeItem(ORD_KEY); }catch(x){} arDraw(); arrange(); return; }
   if(b.dataset.k){ const acc=JSON.parse(ar.dataset.acc), kp=JSON.parse(ar.dataset.kp); const L=b.dataset.g==="a"?acc:kp; const i=L.indexOf(b.dataset.k), j2=i+(+b.dataset.d);
     if(i<0||j2<0||j2>=L.length) return; [L[i],L[j2]]=[L[j2],L[i]];
     try{ localStorage.setItem(ORD_KEY,JSON.stringify(acc.concat(kp))); }catch(x){}
     arDraw(); arrange(); const a=ovg()&&ovg().querySelector(".nu-accts"); if(a) a.scrollLeft=0; } });
+ar.addEventListener("keydown",e=>{ if(e.key==="Enter"&&e.target.classList.contains("mdm-ren")){ const ok=ar.querySelector("[data-ok]"); if(ok) ok.click(); } });
 window.__mdmArrange=()=>arOpen(true);
 
-let jt=0; const later=()=>{ clearTimeout(jt); jt=setTimeout(()=>{ markNil(); try{ leaveLine(); dutyPage(); markTiles(); arrange(); hookData(); dataPage(); syncDot(); }catch(e){} buildJump(); },60); };
+let jt=0; const later=()=>{ clearTimeout(jt); jt=setTimeout(()=>{ markNil(); try{ planSync(); leaveLine(); dutyPage(); markTiles(); arrange(); hookData(); dataPage(); syncDot(); }catch(e){} buildJump(); },60); };
 new MutationObserver(later).observe(dock,{subtree:true,attributes:true,attributeFilter:["class"]});
 const ov=document.getElementById("ov"); if(ov) new MutationObserver(later).observe(ov,{childList:true});
 if(PR()) new MutationObserver(later).observe(PR(),{childList:true,subtree:true});
