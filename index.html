@@ -22,24 +22,31 @@
 (function(){
 "use strict";
 const P="mdm_", S=Storage.prototype, g=S.getItem, st=S.setItem, r=S.removeItem;
-const UI=/^(desk_|mdm_|exp_saved_at$)/, T0=Date.now();
+const UI=/^(desk_|mdm_|exp_saved_at$|shiftpay_sync$)/, T0=Date.now();
 const raw={ get:k=>g.call(localStorage,P+"sync_"+k), set:(k,v)=>st.call(localStorage,P+"sync_"+k,String(v)) };
 S.getItem=function(k){ return g.call(this,P+k); };
+/* Shift Pay: switching the payroll month (or just opening a new month) is not a change of your data */
+const samePay=(o,n)=>{ try{ const A=JSON.parse(o||"{}"), B=JSON.parse(n||"{}"); delete A.mon; delete B.mon;
+  ["monthData","pm"].forEach(f=>{ const am=A[f]||{}, bm=B[f]||{}; Object.keys(bm).forEach(x=>{ if(!(x in am)) delete bm[x]; }); });
+  return JSON.stringify(A)===JSON.stringify(B); }catch(e){ return false; } };
 S.setItem=function(k,v){
-  if(this===localStorage&&!UI.test(k)&&Date.now()-T0>3000&&g.call(this,P+k)!==String(v)) raw.set("dirty",Date.now());
+  if(this===localStorage&&!UI.test(k)&&Date.now()-T0>3000){ const old=g.call(this,P+k);
+    if(old!==String(v)&&!(k==="shiftpay"&&samePay(old,String(v)))){ raw.set("dirty",Date.now());  } }
   return st.call(this,P+k,v); };
 S.removeItem=function(k){ return r.call(this,P+k); };
 const num=k=>+(raw.get(k)||0);
 window.__mdmSync={
   state(){ const loaded=num("loaded"), saved=num("saved"), dirty=num("dirty");
     return { loaded, saved, dirty: !!loaded && dirty>Math.max(saved,loaded), files: raw.get("files")||"" }; },
-  markLoaded(files,withJson){ const n=Date.now(); raw.set("loaded",n); raw.set("files",files); if(withJson) raw.set("saved",n); else raw.set("dirty",n); },
+  dirtyAt(){ return num("dirty"); },
+  /* both files: this iPhone now matches iCloud. Total.txt alone: new SMS only, the saved state stays as it was */
+  markLoaded(files,withJson,dirtyBefore){ const n=Date.now(); raw.set("loaded",n); raw.set("files",files); if(withJson) raw.set("saved",n); else raw.set("dirty",dirtyBefore||0); },
   markSaved(){ raw.set("saved",Date.now()); },
   load(){ if(window.__mdmExp) window.__mdmExp.load(); },
   save(){ if(window.__mdmExp){ window.__mdmSync.markSaved(); window.__mdmExp.cloud(); } },
   async copy(){ if(!window.__mdmExp) return; const ok=await window.__mdmExp.copy(); if(ok) window.__mdmSync.markSaved(); return ok; }
 };
-window.__mdMobile={ version:"1.0" };
+window.__mdMobile={ version:"1.2" };
 })();
 
 </script>
@@ -1686,6 +1693,7 @@ $('dsave').onclick=()=>{const c=dayCalc();if(c.err){$('derr').textContent=c.err;
  $('dlg').close();save();run()};
 function args(){const[y,m]=S.mon.split('-').map(Number),st=Date.UTC(y,m-2,19),en=Date.UTC(y,m-1,18);let dO=0,nO=0,aO=0;for(const k in S.ot){const o=S.ot[k];if(o.pay!='wait'&&(o.pay||pmOf(k))==S.mon){dO+=o.d||0;nO+=o.n||0;aO+=o.a||0}}
  return{year:y,month:m,group:S.G,sh:S.sh,basic:basicFor(S.mon),basicAt:t=>basicFor(iso(t).slice(0,7)),otDays:S.ot,wt:S.wt||{},otBasic:S.otb||0,leave:S.leave,holidays:new Set(S.hol),rest:new Set(S.rest),ram:[S.rs,S.re],skip:S.skip,dayOT:dO,aftOT:aO,nightOT:nO,extra:S.ext,ded:S.ded,div:S.div,...md()}}
+window.__mdmPay={mon:()=>S.mon,predict:m=>{const k=S.mon,had=!!S.monthData[m];try{S.mon=m;const r=calc(args());const x=md();return{net:r.net,after:r.net-(x.bankloan||0)-(x.rent||0)}}catch(e){return null}finally{if(!had)delete S.monthData[m];S.mon=k}}};
 function run(){const[y,m]=S.mon.split('-').map(Number);if(!y)return;
  const a=args(),dO=a.dayOT,aO=a.aftOT,nO=a.nightOT,basic=a.basic,r=calc(a);
  chips();otNotes();renderOtTable();$('bnowv').textContent=f3(basic);$('tdo').textContent=dO;$('tao').textContent=aO;$('tno').textContent=nO;
@@ -3315,7 +3323,7 @@ async function saveToICloud(){
   const url="shortcuts://run-shortcut?name="+encodeURIComponent("Save Expenses");
   try{ (window.top&&window.top!==window?window.top:window).location.href=url; }catch(e){ location.href=url; }
 }
-window.__mdmExp={load:()=>$("file").click(),cloud:()=>saveToICloud(),copy:()=>shareJSON(JSON.stringify(buildAll(),null,2),"expense_data.json"),info:()=>({sms:logMessages.length})};
+window.__mdmExp={load:()=>$("file").click(),cloud:()=>saveToICloud(),copy:()=>shareJSON(JSON.stringify(buildAll(),null,2),"expense_data.json"),info:()=>({sms:new Set(logMessages.map(msgKey)).size})};
 /* ---------- start ---------- */
 (function(){
   const el=$("embedded"), raw=el.textContent.trim(), U="_"+"_", f=el.dataset.from, t=el.dataset.to;
@@ -3486,7 +3494,7 @@ const dShort=d=>d.getDate()+" "+MONS[d.getMonth()];
 const day0=d=>new Date(d.getFullYear(),d.getMonth(),d.getDate());
 const textOn=hex=>{const n=parseInt(String(hex).slice(1),16);return (0.299*(n>>16)+0.587*(n>>8&255)+0.114*(n&255))/255>.6?"#1c1c1e":"#fff"};
 function toast(m){const t=$d("toast");t.textContent=m;t.classList.add("on");clearTimeout(t._h);t._h=setTimeout(()=>t.classList.remove("on"),3200);}
-$d("verTag").textContent="Mobile 1.0 · on this iPhone";
+$d("verTag").textContent="Mobile 1.2 · on this iPhone";
 
 /* ---------- engines ---------- */
 const payReady=()=>{try{return !!(PAY&&localStorage.getItem("shiftpay")&&Object.keys(PAY.S.fy||{}).length)}catch(e){return false}};
@@ -3520,7 +3528,7 @@ $d("mPrev").onclick=()=>setMonth(addMon(M,-1));
 $d("mNext").onclick=()=>setMonth(addMon(M,1));
 
 /* ---------- navigation ---------- */
-const PAYTAB={salary:["s","Salary"],leaves:["l","Leaves"],expend:["e","Plan"],fx:["x","Exchange"],data:["d","Data"]};
+const PAYTAB={salary:["s","Duty"],leaves:["l","Leaves"],expend:["e","Plan"],fx:["x","Exchange"],data:["d","Data"]};
 let cur="overview";
 const PAYSUB={salary:"",leaves:"Leave records, balance and entitlement",expend:"Estimated monthly plan and account allocation",fx:"Money sent to India and INR received",data:"Two files in iCloud keep everything"};
 function go(p){
@@ -3688,7 +3696,7 @@ function closePal(){ $d("palBg").hidden=true; }
 function buildPal(q){
   q=q.trim().toLowerCase(); const items=[];
   const add=(grp,ic,label,hint,run)=>items.push({grp,ic,label,hint,run});
-  [["overview","▦","Today"],["salary","💰","Salary"],["leaves","🌴","Leaves"],["exp","💳","Expenses"],["fx","₹","Exchange"],["expend","📋","Plan"],["data","🗂","Data"]]
+  [["overview","▦","Today"],["salary","💰","Duty & pay"],["leaves","🌴","Leaves"],["exp","💳","Expenses"],["fx","₹","Exchange"],["expend","📋","Plan"],["data","🗂","Data"]]
     .forEach(([p,ic,l])=>add("Pages",ic,l,"",()=>go(p)));
   add("Actions","‹","Previous month",monName(addMon(M,-1)),()=>setMonth(addMon(M,-1)));
   add("Actions","›","Next month",monName(addMon(M,1)),()=>setMonth(addMon(M,1)));
@@ -3774,13 +3782,13 @@ const SVGI={
   sync:'<path d="M20 11a8 8 0 0 0-14.5-4.5M4 13a8 8 0 0 0 14.5 4.5"/><path d="M5 3v4h4M19 21v-4h-4"/>'
 };
 const ico=(k,s=18)=>`<svg viewBox="0 0 24 24" width="${s}" height="${s}" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${SVGI[k]}</svg>`;
-const DOCK=[["overview","today","Today"],["salary","salary","Salary"],["leaves","leaves","Leaves"],["exp","exp","Expenses"],["fx","fx","Exchange"],["expend","expend","Plan"],["data","data","Data"]];
-const KICK={overview:"Control room",salary:"Payroll",leaves:"Leave & overtime",exp:"Bank SMS",fx:"Money to India",expend:"Month plan",data:"iCloud sync"};
+const DOCK=[["overview","today","Today"],["salary","salary","Duty"],["leaves","leaves","Leaves"],["exp","exp","Expenses"],["fx","fx","Exchange"],["expend","expend","Plan"],["data","data","Data"]];
+const KICK={overview:"Control room",salary:"Duty & pay",leaves:"Leave & overtime",exp:"Bank SMS",fx:"Money to India",expend:"Month plan",data:"iCloud sync"};
 
 /* ---------- status strip + dock ---------- */
 function nuChrome(){
   const strip=document.createElement("header"); strip.id="nuStrip"; strip.className="nu-strip";
-  strip.innerHTML=`<div class="nu-brand"><span class="nu-mark"><i></i><i></i><i></i></span><b>MONEY<span>DESK</span></b><em>M1.0</em></div>
+  strip.innerHTML=`<div class="nu-brand"><span class="nu-mark"><i></i><i></i><i></i></span><b>MONEY<span>DESK</span></b><em>M1.2</em></div>
    <div class="nu-month"><button type="button" id="nuPrev" aria-label="Previous month">‹</button><div><b id="nuMon">—</b><small>payroll month</small></div><button type="button" id="nuNext" aria-label="Next month">›</button></div>
    <div class="nu-shift" id="nuShift"></div>
    <div class="nu-sp"></div>
@@ -4001,10 +4009,10 @@ window.__desk={go,setMonth,get month(){return M},renderOverview};
 
   /* ---- dock: five tabs + More ---- */
   .nu-dock{background:linear-gradient(var(--panel),var(--panel)),var(--bg)!important;left:10px;right:10px;bottom:calc(env(safe-area-inset-bottom) + 8px);transform:none;justify-content:space-between;gap:0;padding:5px;border-radius:20px}
-  .nu-dock button{min-width:0;flex:1 1 0;padding:7px 0 6px;font-size:9.5px;gap:3px;border-radius:13px}
+  .nu-dock button{min-width:0;flex:1 1 0;padding:7px 0 6px;font-size:10.5px;gap:3px;border-radius:13px}
   .nu-dock button svg{width:19px;height:19px}
   .nu-dock button span{white-space:nowrap;letter-spacing:-.01em}
-  .nu-dock .nu-sep,.nu-dock .tool{display:none}
+  .nu-dock .nu-sep,.nu-dock .tool,.nu-dock [data-p="fx"],.nu-dock [data-p="expend"]{display:none}
   .nu-brand{display:none}
   .nu-strip .mdm-more{display:grid}
 
@@ -4072,6 +4080,40 @@ window.__desk={go,setMonth,get month(){return M},renderOverview};
 .mdm-sheet .mdm-look button[aria-pressed=true]{background:var(--panel3);color:var(--ink)}
 .mdm-sheet .mdm-search{display:flex;align-items:center;gap:10px;width:100%;height:44px;margin:0 0 16px;padding:0 14px;border:1px solid var(--line);border-radius:12px;background:var(--bg);color:var(--mut);font:500 14px var(--ui)}
 
+.mdm-sheet .mdm-g.mdm-g4{grid-template-columns:repeat(4,minmax(0,1fr))}
+.mdm-sheet .mdm-g4 button{font-size:11.5px}
+.mdm-upd{display:none}
+@media (max-width:700px){
+  #pg-overview .ph{position:relative}
+  .mdm-upd{display:inline-flex;align-items:center;gap:6px;position:absolute;right:0;top:20px;height:34px;padding:0 13px;border:1px solid color-mix(in srgb,var(--cyan) 45%,var(--line));border-radius:999px;background:var(--panel);color:var(--ink);font:600 13px var(--ui)}
+}
+
+/* Pay view: back to Duty + Pay | Plan switch */
+.mdm-seg{display:none}
+@media (max-width:700px){
+  .mdm-seg{display:flex;align-items:center;gap:10px;margin:-4px 0 12px}
+  .mdm-seg[hidden]{display:none}
+  .mdm-back{flex:none;height:36px;padding:0 12px;border:1px solid var(--line);border-radius:999px;background:var(--panel);color:var(--ink);font:600 13px var(--ui)}
+  .mdm-segs{flex:1;display:grid;grid-template-columns:1fr 1fr;gap:4px;padding:3px;border:1px solid var(--line);border-radius:12px;background:var(--panel)}
+  .mdm-segs button{height:30px;border:0;border-radius:9px;background:none;color:var(--mut);font:600 13px var(--ui)}
+  .mdm-segs button.on{background:var(--cyan);color:#04221f}
+  /* Today: salary box opens Pay */
+  #ov .nu-kpi.mdm-tap{cursor:pointer;position:relative}
+  #ov .nu-kpi.mdm-tap::after{content:"›";position:absolute;right:12px;top:10px;font-size:20px;color:var(--dim)}
+  .mdm-jump .mdm-arrbtn{flex:0 0 36px!important;padding:0!important;font-size:15px!important;color:var(--ink)}
+}
+/* Arrange Today sheet */
+.mdm-arr ul{list-style:none;margin:0 0 14px;padding:0;border:1px solid var(--line);border-radius:14px;overflow:hidden}
+.mdm-arr li{display:flex;align-items:center;gap:8px;padding:8px 8px 8px 14px;border-bottom:1px solid var(--line);font:500 14px var(--ui);color:var(--ink)}
+.mdm-arr li:last-child{border-bottom:0}
+.mdm-arr li span{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.mdm-arr li button{flex:none;width:38px;height:34px;border:1px solid var(--line);border-radius:10px;background:var(--bg);color:var(--ink);font:600 16px var(--ui)}
+.mdm-arr li button:disabled{opacity:.3}
+.mdm-arr-acts{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.mdm-arr-acts .btn{min-height:44px;border-radius:12px;font:600 14px var(--ui)}
+.mdm-arr-acts .btn.alt{background:var(--panel3,var(--panel));color:var(--ink);border:1px solid var(--line)}
+.mdm-arr-acts .btn:not(.alt){background:var(--cyan);color:#04221f;border:0}
+
 </style>
 <script>
 /* ===== Money Desk Mobile · phone extras =====
@@ -4084,7 +4126,7 @@ window.__desk={go,setMonth,get month(){return M},renderOverview};
 if("serviceWorker" in navigator && location.protocol==="https:") navigator.serviceWorker.register("sw.js").catch(()=>{});
 
 /* phone styles inside the two compartments (Shift Pay, Expenses) */
-const PAYCSS="/* ===== Money Desk Mobile \u00b7 phone layout inside the Shift Pay compartment\n   (Salary, Leaves, Exchange, Plan, Data) ===== */\n@media (max-width:700px){\n  .nu-grid{gap:12px}\n  .s3,.s4,.s5,.s6,.s7,.s8,.s12{grid-column:span 12!important}\n  .nu-col{gap:12px}\n  .nu-sticky{position:static}\n  .card,.exp-card{padding:15px!important;border-radius:16px!important}\n  .nu-ch,.leave-head{flex-wrap:nowrap;margin-bottom:12px!important}\n  .nu-ch h2,.leave-head h2{display:block!important;flex:1 1 auto;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}\n  .nu-ch>*:not(h2):not(.tag),.leave-head>*:not(h2):not(.tag){flex:none}\n  .card{scroll-margin-top:calc(var(--mdm-top,56px) + 64px)}\n\n  /* Pay predicted */\n  .nu-hstats{gap:8px;margin-top:16px}\n  .nu-hstats small{font-size:8.5px;letter-spacing:.06em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}\n  .nu-hstats b{font-size:16px;white-space:nowrap}\n  .nu-payc .top-actions{top:13px;right:13px}\n\n  /* Basic salary: value and the two buttons in one row */\n  .card:has(#bnowv){display:grid!important;grid-template-columns:minmax(0,1fr) auto;column-gap:10px;align-items:center}\n  .card:has(#bnowv) .nu-ch{grid-column:1/-1}\n  .card:has(#bnowv) .tile{margin:0!important;padding:10px 12px!important}\n  .card:has(#bnowv) .tile b{font-size:22px!important}\n  .card:has(#bnowv) .acts{flex-direction:column;gap:6px;margin:0}\n  .card:has(#bnowv) .acts .btn{width:auto;min-height:34px;padding:6px 12px!important;font-size:12.5px!important;white-space:nowrap}\n\n  /* Duty calendar */\n  .cal{gap:4px!important}\n  .d{min-width:0}\n  .d .daylabel{font-size:8px!important;letter-spacing:0!important;white-space:nowrap;overflow:hidden}\n  .card:has(#ramBtn)>div:first-child .tag{display:none}\n  .card:has(#ramBtn)>div:first-child h2{flex:1 1 auto;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}\n  #ramBtn{min-height:32px;padding:4px 10px!important;font-size:12px!important;white-space:nowrap}\n\n  /* Overtime: pending items */\n  #otList{max-height:none;overflow:visible;padding-right:0}\n  #otList .lvh{background:none!important;border:0!important;padding:0!important;border-radius:0!important;display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 8px}\n  .acts{gap:6px;flex-wrap:nowrap}\n  .acts .btn{flex:1 1 auto;min-height:36px;padding:6px 8px!important;font-size:12.5px!important;white-space:nowrap}\n  .tiles{gap:8px}\n  .tile span,.stat span{display:block;font-size:8.5px;letter-spacing:.04em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}\n  .tile,.stat{padding:10px 11px!important}\n\n  /* Additional earnings: one tidy line per item \u2014 name left, amount right, \"Repeat\" under the name */\n  .card:has(#ticket){grid-template-columns:1fr!important}\n  .card:has(#ticket)>.row>div{display:grid;grid-template-columns:minmax(0,1fr) 132px;column-gap:12px;align-items:center;padding:9px 0;border-bottom:1px solid var(--line)}\n  .card:has(#ticket)>.row:last-of-type>div:last-child{border-bottom:0}\n  .card:has(#ticket)>.row>div>label:not(.salopt){grid-column:1;grid-row:1;margin:0!important;font:500 13.5px var(--ui)!important;letter-spacing:0!important;text-transform:none!important;color:var(--ink)!important}\n  .card:has(#ticket)>.row>div>input{grid-column:2;grid-row:1/span 2;margin:0!important;text-align:right}\n  .card:has(#ticket)>.row>div:not(:has(.salopt))>label{grid-row:1/span 2}\n  .card:has(#ticket) label.salopt{grid-column:1;grid-row:2;margin:3px 0 0!important;font-size:11.5px!important;white-space:nowrap}\n  .card:has(#ticket) label.salopt input{width:15px;height:15px}\n  .card:has(#ticket)>p.sm{margin-top:12px}\n\n\n  /* Leaves: balance first, 3 months per row, overtime table scrolls sideways with the date fixed */\n  .nu-grid:has(.nu-heat)>.nu-col{order:-1}\n  .nu-page[data-p=l] .balbox b{font-size:56px!important}\n  .sumgrid{gap:8px;grid-template-columns:repeat(3,minmax(0,1fr))!important}\n  .sumgrid>*{min-width:0}\n  .sumgrid span{display:block;white-space:normal!important;font-size:8.5px!important;letter-spacing:.05em!important;line-height:1.3}\n  .card:has(.sumgrid) .leave-head .tag,.card:has(.sumgrid) .nu-ch .tag{display:none}\n  .card:has(.sumgrid) select{width:auto;max-width:140px;height:38px;padding:4px 30px 4px 12px}\n  #nuHeat .nu-mos,#nuHeat>div{grid-template-columns:repeat(3,minmax(0,1fr))!important;gap:14px 12px!important}\n  /* Overtime records: each duty as a compact 3-line row instead of a 10-column table */\n  .card:has(#otTable) .leave-head .tag,.card:has(#otTable) .nu-ch .tag{display:none}\n  .card:has(#otTable) select{width:auto;max-width:150px;height:38px;padding:4px 30px 4px 12px}\n  #otTable,#otTable tbody{display:block;width:100%}\n  #otTable tr:has(th){display:none}\n  #otTable tr{display:flex;flex-wrap:wrap;align-items:baseline;column-gap:10px;row-gap:3px;padding:11px 2px;border-bottom:1px solid var(--line)}\n  #otTable td{display:block;padding:0!important;border:0!important;white-space:nowrap;font-size:12px;color:var(--mut);text-align:left!important}\n  #otTable td:empty,#otTable td.mdm-nil{display:none}\n  #otTable td:nth-child(2){order:1;flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;font:600 14px var(--ui);color:var(--ink)}\n  #otTable td:nth-child(8){order:2;margin-left:auto;font:600 14.5px var(--num);color:var(--ink);font-variant-numeric:tabular-nums}\n  #otTable tr::before{content:\"\";order:3;flex-basis:100%;height:0}\n  #otTable td:nth-child(3){order:4}\n  #otTable td:nth-child(4){order:5}\n  #otTable td:nth-child(5){order:6}#otTable td:nth-child(5)::before{content:\"Day \"}\n  #otTable td:nth-child(6){order:7}#otTable td:nth-child(6)::before{content:\"Night \"}\n  #otTable td:nth-child(7){order:8}#otTable td:nth-child(7)::before{content:\"Total \"}#otTable td:nth-child(7)::after{content:\" h\"}\n  #otTable td:nth-child(1){order:9;flex-basis:100%;height:0;overflow:hidden;font-size:0}\n  #otTable td:nth-child(9){order:10}#otTable td:nth-child(9):not(.mdm-np)::before{content:\"Paid in \"}\n  #otTable td:nth-child(10){order:11}\n  #otTable td:nth-child(11){order:12;margin-left:auto}\n  #otTable td.n:not(:nth-child(8)){font:500 12px var(--ui)!important;color:var(--mut)!important}\n  #otTable tr{padding:9px 2px}\n  #otTable td:nth-child(11) .btn{min-height:26px;padding:2px 12px!important;font-size:12px!important}\n  #otTable tr.tot{border-bottom:0;padding-top:13px}\n  #otTable tr.tot td:nth-child(2) b,#otTable tr.tot td:nth-child(8) b{font-weight:700}\n  #lvList .acts,.lvrec .acts{justify-content:flex-start}\n  #lvList .acts .btn,.lvrec .acts .btn{flex:0 0 auto;min-width:92px}\n\n\n  /* Leave summary: next 1 January credit + opening balance line; Entitlement card only when editing */\n  .mdm-entcard{display:none}\n  .mdm-entcard.mdm-show{display:block}\n  .mdm-entcard #leaveAddOpen{display:none}\n  .mdm-ent{grid-column:1/-1;order:5;display:flex;flex-direction:column;gap:8px;margin-top:2px}\n  .sumgrid .mdm-ent span{display:inline;font:500 12.5px var(--ui)!important;letter-spacing:0!important;text-transform:none!important;white-space:nowrap!important;color:var(--mut)}\n  .sumgrid .mdm-ob span{display:block;flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis}\n  .mdm-next{display:flex;align-items:baseline;gap:8px;padding:11px 13px;border-radius:12px;border:1px dashed color-mix(in srgb,var(--cyan) 45%,var(--line));background:color-mix(in srgb,var(--cyan) 6%,transparent);font:500 12.5px var(--ui);color:var(--mut);white-space:nowrap}\n  .mdm-next b{font:600 14px var(--num);color:var(--cyan)}\n  .mdm-next i{font-style:normal;color:var(--dim)}\n  .mdm-next strong{font:600 18px var(--num);color:var(--ink)}\n  .mdm-next em{font-style:normal;font-size:11.5px;color:var(--dim);overflow:hidden;text-overflow:ellipsis}\n  .mdm-ob{display:flex;align-items:center;gap:8px;font:500 12.5px var(--ui);color:var(--mut)}\n  .mdm-ob span{flex:1 1 auto;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}\n  .mdm-ob b{color:var(--ink);font:600 13.5px var(--num)}\n  .mdm-ob .btn{flex:none;min-height:32px;padding:4px 12px!important;font-size:12.5px!important}\n\n\n  /* Plan: \"Now \u00b7 salary not credited yet\" hint as a tidy two-line box */\n  .nu-ref{display:grid!important;grid-template-columns:auto minmax(0,1fr) auto;align-items:baseline;column-gap:8px;row-gap:2px}\n  .nu-ref .k{grid-column:1/3;grid-row:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:9px!important}\n  .nu-ref b{grid-column:1;grid-row:2;white-space:nowrap}\n  .nu-ref small{grid-column:2;grid-row:2;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}\n  .nu-ref .nu-use{grid-column:3;grid-row:1/span 2;align-self:center}\n\n  /* Exchange: four headline tiles as 2 \u00d7 2 */\n  *:has(>.nu-st){grid-template-columns:repeat(2,minmax(0,1fr))!important;gap:8px!important}\n  .nu-st{min-width:0;padding:12px 13px!important}\n  .nu-st .tag{display:none}\n  .nu-st b{font-size:24px!important;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;display:block}\n  .nu-st em{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;display:block}\n\n  /* Exchange history: each exchange as a small form card instead of a 10-column table */\n  #fxTable,#fxTable tbody{display:block;width:100%}\n  #fxTable tr:has(th){display:none}\n  #fxTable tr{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px 10px;padding:12px 0;border-bottom:1px solid var(--line)}\n  #fxTable td{display:block;padding:0!important;border:0!important;min-width:0;text-align:left!important;font-size:12.5px;color:var(--mut);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}\n  #fxTable td:empty{display:none}\n  #fxTable td input{width:100%!important;min-width:0;height:38px;margin:2px 0 0!important}\n  #fxTable td:nth-child(1){display:none}\n  #fxTable td:nth-child(2){grid-column:1/3;grid-row:1;color:var(--ink);font-weight:600}\n  #fxTable td:nth-child(10){grid-column:3;grid-row:1;justify-self:end;align-self:center}\n  #fxTable td:nth-child(3){grid-column:1;grid-row:2}#fxTable td:nth-child(4){grid-column:2;grid-row:2}#fxTable td:nth-child(5){grid-column:3;grid-row:2}\n  #fxTable td:nth-child(3)::before{content:\"Amount (KWD)\"}\n  #fxTable td:nth-child(4)::before{content:\"Fee\"}\n  #fxTable td:nth-child(5)::before{content:\"Rate\"}\n  #fxTable td:nth-child(3)::before,#fxTable td:nth-child(4)::before,#fxTable td:nth-child(5)::before{display:block;font:500 9.5px var(--mono);letter-spacing:.08em;text-transform:uppercase;color:var(--dim)}\n  #fxTable td:nth-child(6){grid-column:1/-1;grid-row:3;color:var(--ink);font:600 14px var(--num)}#fxTable td:nth-child(6)::before{content:\"INR received  \";font:500 12.5px var(--ui);color:var(--mut)}\n  #fxTable td:nth-child(7){grid-column:1/3;grid-row:4}#fxTable td:nth-child(7)::before{content:\"From \"}\n  #fxTable td:nth-child(8){grid-column:3;grid-row:4;text-align:right!important}\n  #fxTable td:nth-child(9){grid-column:1/-1;grid-row:5}\n  #fxTable tr:last-child{border-bottom:0}\n\n  /* inputs: 16px stops iPhone zooming in when tapping a field */\n  input,select,textarea{font-size:16px!important}\n}\n\n/* ===== Data page (all screen sizes) ===== */\n.mdm-data{display:flex;flex-direction:column;gap:12px}\n.mdm-hero{padding:18px;border-radius:18px;border:1px solid var(--line);background:linear-gradient(180deg,var(--panel),color-mix(in srgb,var(--panel) 70%,var(--bg)))}\n.mdm-hero.ok{border-color:color-mix(in srgb,var(--green,#35d07f) 45%,var(--line));background:radial-gradient(120% 120% at 0 0,color-mix(in srgb,var(--green,#35d07f) 12%,transparent),transparent 60%),var(--panel)}\n.mdm-hero.warn,.mdm-hero.new{border-color:color-mix(in srgb,var(--amber) 45%,var(--line));background:radial-gradient(120% 120% at 0 0,color-mix(in srgb,var(--amber) 12%,transparent),transparent 60%),var(--panel)}\n.mdm-st{display:flex;gap:12px;align-items:flex-start}\n.mdm-st>i{flex:none;width:12px;height:12px;margin-top:6px;border-radius:50%;background:var(--amber);box-shadow:0 0 0 4px color-mix(in srgb,var(--amber) 20%,transparent)}\n.mdm-hero.ok .mdm-st>i{background:var(--green,#35d07f);box-shadow:0 0 0 4px color-mix(in srgb,var(--green,#35d07f) 20%,transparent)}\n.mdm-st b{display:block;font:600 19px/1.25 var(--ui);color:var(--ink)}\n.mdm-st p{margin:4px 0 0;font-size:13px;line-height:1.45;color:var(--mut)}\n.mdm-meta{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:16px 0 14px;padding-top:12px;border-top:1px solid var(--line2)}\n.mdm-meta small{display:block;font:500 9.5px var(--mono);letter-spacing:.1em;text-transform:uppercase;color:var(--dim)}\n.mdm-meta span{display:block;margin-top:3px;font:600 14px var(--ui);color:var(--ink)}\n.mdm-acts{display:grid;grid-template-columns:1fr 1fr;gap:8px}\n.mdm-acts .btn{min-height:46px;font-size:14px!important;white-space:nowrap}\n.mdm-files{display:grid;grid-template-columns:1fr;gap:10px}\n.mdm-file{display:flex;gap:12px;align-items:flex-start;padding:14px 15px;border:1px solid var(--line);border-radius:16px;background:var(--panel)}\n.mdm-ext{flex:none;display:grid;place-items:center;width:44px;height:44px;border-radius:12px;font:600 10.5px var(--mono);letter-spacing:.06em;color:var(--cyan);background:color-mix(in srgb,var(--cyan) 12%,var(--bg2));border:1px solid color-mix(in srgb,var(--cyan) 30%,var(--line))}\n.mdm-ext.json{color:var(--violet,#a78bfa);background:color-mix(in srgb,var(--violet,#a78bfa) 12%,var(--bg2));border-color:color-mix(in srgb,var(--violet,#a78bfa) 30%,var(--line))}\n.mdm-file b{font:600 15px var(--ui);color:var(--ink)}\n.mdm-file p{margin:3px 0 6px;font-size:12.5px;line-height:1.45;color:var(--mut)}\n.mdm-file em{font-style:normal;font:500 12px var(--ui);color:var(--cyan)}\n.mdm-file em.warn{color:var(--amber)}\n.mdm-how ol{margin:0;padding-left:20px;display:flex;flex-direction:column;gap:8px;font-size:13px;line-height:1.5;color:var(--mut)}\n.mdm-how ol b{color:var(--ink)}\n.mdm-how details{margin-top:14px;padding-top:12px;border-top:1px solid var(--line)}\n.mdm-how summary{cursor:pointer;font:600 13.5px var(--ui);color:var(--ink)}\n.mdm-how details p{font-size:12.5px;line-height:1.5;color:var(--mut)}\n@media (min-width:701px){ .mdm-files{grid-template-columns:1fr 1fr} }\n\n/* the old \"make a backup file\" banner: replaced by the iCloud status on Data */\n#banner{display:none!important}\n", EXPCSS="/* ===== Money Desk Mobile \u00b7 phone layout inside the Expenses compartment ===== */\n@media (max-width:700px){\n  .nu-grid{gap:12px!important}\n  .s3,.s4,.s5,.s6,.s7,.s8,.s12{grid-column:span 12!important}\n  .nu-col{gap:12px!important}\n  .card{padding:15px!important;border-radius:16px!important;scroll-margin-top:calc(var(--mdm-top,56px) + 64px)}\n  .ch{flex-wrap:wrap;row-gap:4px}\n  .ch h2{white-space:nowrap}\n  .ch .hint{flex-basis:100%;margin-left:0!important;font-size:11.5px!important}\n\n  /* summary band: Started with | Now side by side, Spent this month below */\n  .hero{padding:15px!important}\n  .hero .cyc{font-size:9.5px!important;letter-spacing:.08em;margin-bottom:12px!important;line-height:1.5}\n  .hero .three{display:grid!important;grid-template-columns:repeat(2,minmax(0,1fr))}\n  .hero .three>div{min-width:0;padding:0 0 0 12px!important}\n  .hero .three>div:first-child{padding-left:0!important}\n  .hero .three>.spent{grid-column:1/-1;border-left:0!important;padding:12px 0 0!important;margin-top:12px;border-top:1px solid var(--line2)}\n  .hero .v{font-size:23px!important;white-space:nowrap}\n  .hero .spent .v{font-size:30px!important}\n  .hero .v small{font-size:10px!important;margin-right:3px}\n  .hero .n{font-size:11px!important;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}\n  .hero .bud .row{flex-wrap:wrap;gap:2px 10px;font-size:12px}\n\n  /* accounts: swipe sideways like Today */\n  .accs{display:flex!important;gap:10px!important;overflow-x:auto!important;scroll-snap-type:x mandatory;margin:0 -14px!important;padding:0 14px 2px!important;scrollbar-width:none}\n  .accs::-webkit-scrollbar{display:none}\n  .acc{flex:0 0 84%;scroll-snap-align:start}\n\n  /* review: buttons stay on one line */\n  .card .btns,.card .acts{flex-wrap:wrap;gap:6px}\n\n  *:has(>input[placeholder^=\"Search merchant\"]){flex-wrap:wrap!important;gap:8px!important}\n  input[placeholder^=\"Search merchant\"]{flex:1 1 100%!important;min-width:0;width:100%}\n  input,select,textarea{font-size:16px!important}\n}\n";
+const PAYCSS="/* ===== Money Desk Mobile \u00b7 phone layout inside the Shift Pay compartment\n   (Salary, Leaves, Exchange, Plan, Data) ===== */\n@media (max-width:700px){\n  .nu-grid{gap:12px}\n  .s3,.s4,.s5,.s6,.s7,.s8,.s12{grid-column:span 12!important}\n  .nu-col{gap:12px}\n  .nu-sticky{position:static}\n  .card,.exp-card{padding:15px!important;border-radius:16px!important}\n  .nu-ch,.leave-head{flex-wrap:nowrap;margin-bottom:12px!important}\n  .nu-ch h2,.leave-head h2{display:block!important;flex:1 1 auto;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}\n  .nu-ch>*:not(h2):not(.tag),.leave-head>*:not(h2):not(.tag){flex:none}\n  .card{scroll-margin-top:calc(var(--mdm-top,56px) + 64px)}\n\n  /* Pay predicted */\n  .nu-hstats{gap:8px;margin-top:16px}\n  .nu-hstats small{font-size:8.5px;letter-spacing:.06em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}\n  .nu-hstats b{font-size:16px;white-space:nowrap}\n  .nu-payc .top-actions{top:13px;right:13px}\n\n  /* Basic salary: value and the two buttons in one row */\n  .card:has(#bnowv){display:grid!important;grid-template-columns:minmax(0,1fr) auto;column-gap:10px;align-items:center}\n  .card:has(#bnowv) .nu-ch{grid-column:1/-1}\n  .card:has(#bnowv) .tile{margin:0!important;padding:10px 12px!important}\n  .card:has(#bnowv) .tile b{font-size:22px!important}\n  .card:has(#bnowv) .acts{flex-direction:column;gap:6px;margin:0}\n  .card:has(#bnowv) .acts .btn{width:auto;min-height:34px;padding:6px 12px!important;font-size:12.5px!important;white-space:nowrap}\n\n  /* Duty calendar */\n  .cal{gap:4px!important}\n  .d{min-width:0}\n  .d .daylabel{font-size:8px!important;letter-spacing:0!important;white-space:nowrap;overflow:hidden}\n  .card:has(#ramBtn)>div:first-child .tag{display:none}\n  .card:has(#ramBtn)>div:first-child h2{flex:1 1 auto;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}\n  #ramBtn{min-height:32px;padding:4px 10px!important;font-size:12px!important;white-space:nowrap}\n\n  /* Overtime: pending items */\n  #otList{max-height:none;overflow:visible;padding-right:0}\n  #otList .lvh{background:none!important;border:0!important;padding:0!important;border-radius:0!important;display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 8px}\n  .acts{gap:6px;flex-wrap:nowrap}\n  .acts .btn{flex:1 1 auto;min-height:36px;padding:6px 8px!important;font-size:12.5px!important;white-space:nowrap}\n  .tiles{gap:8px}\n  .tile span,.stat span{display:block;font-size:8.5px;letter-spacing:.04em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}\n  .tile,.stat{padding:10px 11px!important}\n\n  /* Additional earnings: one tidy line per item \u2014 name left, amount right, \"Repeat\" under the name */\n  .card:has(#ticket){grid-template-columns:1fr!important}\n  .card:has(#ticket)>.row>div{display:grid;grid-template-columns:minmax(0,1fr) 132px;column-gap:12px;align-items:center;padding:9px 0;border-bottom:1px solid var(--line)}\n  .card:has(#ticket)>.row:last-of-type>div:last-child{border-bottom:0}\n  .card:has(#ticket)>.row>div>label:not(.salopt){grid-column:1;grid-row:1;margin:0!important;font:500 13.5px var(--ui)!important;letter-spacing:0!important;text-transform:none!important;color:var(--ink)!important}\n  .card:has(#ticket)>.row>div>input{grid-column:2;grid-row:1/span 2;margin:0!important;text-align:right}\n  .card:has(#ticket)>.row>div:not(:has(.salopt))>label{grid-row:1/span 2}\n  .card:has(#ticket) label.salopt{grid-column:1;grid-row:2;margin:3px 0 0!important;font-size:11.5px!important;white-space:nowrap}\n  .card:has(#ticket) label.salopt input{width:15px;height:15px}\n  .card:has(#ticket)>p.sm{margin-top:12px}\n\n\n  /* Leaves: balance first, 3 months per row, overtime table scrolls sideways with the date fixed */\n  .nu-grid:has(.nu-heat)>.nu-col{order:-1}\n  .nu-page[data-p=l] .balbox b{font-size:56px!important}\n  .sumgrid{gap:8px;grid-template-columns:repeat(3,minmax(0,1fr))!important}\n  .sumgrid>*{min-width:0}\n  .sumgrid span{display:block;white-space:normal!important;font-size:8.5px!important;letter-spacing:.05em!important;line-height:1.3}\n  .card:has(.sumgrid) .leave-head .tag,.card:has(.sumgrid) .nu-ch .tag{display:none}\n  .card:has(.sumgrid) select{width:auto;max-width:140px;height:38px;padding:4px 30px 4px 12px}\n  #nuHeat .nu-mos,#nuHeat>div{grid-template-columns:repeat(3,minmax(0,1fr))!important;gap:14px 12px!important}\n  /* Overtime records: each duty as a compact 3-line row instead of a 10-column table */\n  .card:has(#otTable) .leave-head .tag,.card:has(#otTable) .nu-ch .tag{display:none}\n  .card:has(#otTable) select{width:auto;max-width:150px;height:38px;padding:4px 30px 4px 12px}\n  #otTable,#otTable tbody{display:block;width:100%}\n  #otTable tr:has(th){display:none}\n  #otTable tr{display:flex;flex-wrap:wrap;align-items:baseline;column-gap:10px;row-gap:3px;padding:11px 2px;border-bottom:1px solid var(--line)}\n  #otTable td{display:block;padding:0!important;border:0!important;white-space:nowrap;font-size:12px;color:var(--mut);text-align:left!important}\n  #otTable td:empty,#otTable td.mdm-nil{display:none}\n  #otTable td:nth-child(2){order:1;flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;font:600 14px var(--ui);color:var(--ink)}\n  #otTable td:nth-child(8){order:2;margin-left:auto;font:600 14.5px var(--num);color:var(--ink);font-variant-numeric:tabular-nums}\n  #otTable tr::before{content:\"\";order:3;flex-basis:100%;height:0}\n  #otTable td:nth-child(3){order:4}\n  #otTable td:nth-child(4){order:5}\n  #otTable td:nth-child(5){order:6}#otTable td:nth-child(5)::before{content:\"Day \"}\n  #otTable td:nth-child(6){order:7}#otTable td:nth-child(6)::before{content:\"Night \"}\n  #otTable td:nth-child(7){order:8}#otTable td:nth-child(7)::before{content:\"Total \"}#otTable td:nth-child(7)::after{content:\" h\"}\n  #otTable td:nth-child(1){order:9;flex-basis:100%;height:0;overflow:hidden;font-size:0}\n  #otTable td:nth-child(9){order:10}#otTable td:nth-child(9):not(.mdm-np)::before{content:\"Paid in \"}\n  #otTable td:nth-child(10){order:11}\n  #otTable td:nth-child(11){order:12;margin-left:auto}\n  #otTable td.n:not(:nth-child(8)){font:500 12px var(--ui)!important;color:var(--mut)!important}\n  #otTable tr{padding:9px 2px}\n  #otTable td:nth-child(11) .btn{min-height:26px;padding:2px 12px!important;font-size:12px!important}\n  #otTable tr.tot{border-bottom:0;padding-top:13px}\n  #otTable tr.tot td:nth-child(2) b,#otTable tr.tot td:nth-child(8) b{font-weight:700}\n  #lvList .acts,.lvrec .acts{justify-content:flex-start}\n  #lvList .acts .btn,.lvrec .acts .btn{flex:0 0 auto;min-width:92px}\n\n\n  /* Leave summary: next 1 January credit + opening balance line; Entitlement card only when editing */\n  .mdm-entcard{display:none}\n  .mdm-entcard.mdm-show{display:block}\n  .mdm-entcard #leaveAddOpen{display:none}\n  .mdm-ent{grid-column:1/-1;order:5;display:flex;flex-direction:column;gap:8px;margin-top:2px}\n  .sumgrid .mdm-ent span{display:inline;font:500 12.5px var(--ui)!important;letter-spacing:0!important;text-transform:none!important;white-space:nowrap!important;color:var(--mut)}\n  .sumgrid .mdm-ob span{display:block;flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis}\n  .mdm-next{display:flex;align-items:baseline;gap:8px;padding:11px 13px;border-radius:12px;border:1px dashed color-mix(in srgb,var(--cyan) 45%,var(--line));background:color-mix(in srgb,var(--cyan) 6%,transparent);font:500 12.5px var(--ui);color:var(--mut);white-space:nowrap}\n  .mdm-next b{font:600 14px var(--num);color:var(--cyan)}\n  .mdm-next i{font-style:normal;color:var(--dim)}\n  .mdm-next strong{font:600 18px var(--num);color:var(--ink)}\n  .mdm-next em{font-style:normal;font-size:11.5px;color:var(--dim);overflow:hidden;text-overflow:ellipsis}\n  .mdm-ob{display:flex;align-items:center;gap:8px;font:500 12.5px var(--ui);color:var(--mut)}\n  .mdm-ob span{flex:1 1 auto;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}\n  .mdm-ob b{color:var(--ink);font:600 13.5px var(--num)}\n  .mdm-ob .btn{flex:none;min-height:32px;padding:4px 12px!important;font-size:12.5px!important}\n\n\n  /* Plan: \"Now \u00b7 salary not credited yet\" hint as a tidy two-line box */\n  .nu-ref{display:grid!important;grid-template-columns:auto minmax(0,1fr) auto;align-items:baseline;column-gap:8px;row-gap:2px}\n  .nu-ref .k{grid-column:1/3;grid-row:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:9px!important}\n  .nu-ref b{grid-column:1;grid-row:2;white-space:nowrap}\n  .nu-ref small{grid-column:2;grid-row:2;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}\n  .nu-ref .nu-use{grid-column:3;grid-row:1/span 2;align-self:center}\n\n  /* Exchange: four headline tiles as 2 \u00d7 2 */\n  *:has(>.nu-st){grid-template-columns:repeat(2,minmax(0,1fr))!important;gap:8px!important}\n  .nu-st{min-width:0;padding:12px 13px!important}\n  .nu-st .tag{display:none}\n  .nu-st b{font-size:24px!important;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;display:block}\n  .nu-st em{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;display:block}\n\n  /* Exchange history: each exchange as a small form card instead of a 10-column table */\n  #fxTable,#fxTable tbody{display:block;width:100%}\n  #fxTable tr:has(th){display:none}\n  #fxTable tr{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px 10px;padding:12px 0;border-bottom:1px solid var(--line)}\n  #fxTable td{display:block;padding:0!important;border:0!important;min-width:0;text-align:left!important;font-size:12.5px;color:var(--mut);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}\n  #fxTable td:empty{display:none}\n  #fxTable td input{width:100%!important;min-width:0;height:38px;margin:2px 0 0!important}\n  #fxTable td:nth-child(1){display:none}\n  #fxTable td:nth-child(2){grid-column:1/3;grid-row:1;color:var(--ink);font-weight:600}\n  #fxTable td:nth-child(10){grid-column:3;grid-row:1;justify-self:end;align-self:center}\n  #fxTable td:nth-child(3){grid-column:1;grid-row:2}#fxTable td:nth-child(4){grid-column:2;grid-row:2}#fxTable td:nth-child(5){grid-column:3;grid-row:2}\n  #fxTable td:nth-child(3)::before{content:\"Amount (KWD)\"}\n  #fxTable td:nth-child(4)::before{content:\"Fee\"}\n  #fxTable td:nth-child(5)::before{content:\"Rate\"}\n  #fxTable td:nth-child(3)::before,#fxTable td:nth-child(4)::before,#fxTable td:nth-child(5)::before{display:block;font:500 9.5px var(--mono);letter-spacing:.08em;text-transform:uppercase;color:var(--dim)}\n  #fxTable td:nth-child(6){grid-column:1/-1;grid-row:3;color:var(--ink);font:600 14px var(--num)}#fxTable td:nth-child(6)::before{content:\"INR received  \";font:500 12.5px var(--ui);color:var(--mut)}\n  #fxTable td:nth-child(7){grid-column:1/3;grid-row:4}#fxTable td:nth-child(7)::before{content:\"From \"}\n  #fxTable td:nth-child(8){grid-column:3;grid-row:4;text-align:right!important}\n  #fxTable td:nth-child(9){grid-column:1/-1;grid-row:5}\n  #fxTable tr:last-child{border-bottom:0}\n\n\n  /* Duty tab: coming salary \u2192 calendar \u2192 add leave \u2192 overtime. Pay view: every pay option */\n  .mdm-duty>.mdm-coming{order:0}\n  .mdm-duty>div:nth-child(4){order:1}\n  .mdm-duty>div:nth-child(5){order:2}\n  .mdm-duty>div:nth-child(7){order:3}\n  .mdm-duty:not(.mdm-paymode)>div:nth-child(1),.mdm-duty:not(.mdm-paymode)>div:nth-child(2),.mdm-duty:not(.mdm-paymode)>div:nth-child(3),\n  .mdm-duty:not(.mdm-paymode)>div:nth-child(6),.mdm-duty:not(.mdm-paymode)>div:nth-child(8),.mdm-duty:not(.mdm-paymode)>div:nth-child(9),\n  .mdm-duty .mdm-pset,.mdm-duty .mdm-paybar{display:none!important}\n  .mdm-duty.mdm-paymode>.mdm-coming,.mdm-duty.mdm-paymode>div:nth-child(4),.mdm-duty.mdm-paymode>div:nth-child(5),.mdm-duty.mdm-paymode>div:nth-child(7){display:none!important}\n  .mdm-duty.mdm-paymode>div:nth-child(1){order:1}\n  .mdm-duty.mdm-paymode>div:nth-child(6){order:2}\n  .mdm-duty.mdm-paymode>div:nth-child(2){order:3}\n  .mdm-duty.mdm-paymode>div:nth-child(3){order:4}\n  .mdm-duty.mdm-paymode>div:nth-child(8){order:5}\n  .mdm-duty.mdm-paymode>div:nth-child(9){order:6}\n  #tb tr.tot td{font-size:13px!important;white-space:nowrap}\n  #tb td:last-child{padding-left:8px}\n  .mdm-months{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}\n  .mdm-months button{display:flex;flex-direction:column;align-items:flex-start;gap:4px;padding:11px 10px;border:1px solid var(--line);border-radius:13px;background:var(--bg2,var(--bg));color:var(--ink);text-align:left;font:inherit;min-width:0}\n  .mdm-months button:first-child{border-color:color-mix(in srgb,var(--cyan) 50%,var(--line))}\n  .mdm-months small{font:500 9.5px var(--mono);letter-spacing:.04em;text-transform:uppercase;color:var(--dim);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%}\n  .mdm-months b{font:600 17px var(--num);letter-spacing:-.01em;white-space:nowrap}\n  .mdm-months em{font-style:normal;font:500 11px var(--ui);color:var(--cyan)}\n  .mdm-hint{margin:10px 0 0;font-size:12px;line-height:1.45;color:var(--mut)}\n  .mdm-paybar{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:14px;padding-top:12px;border-top:1px solid var(--line2)}\n  .mdm-paybar .btn{min-height:38px;font-size:13px!important;white-space:nowrap}\n  .mdm-psbtn{display:flex;align-items:center;gap:12px;width:100%;padding:14px 15px;border:1px solid var(--line);border-radius:16px;background:var(--panel);color:var(--ink);text-align:left;font:inherit}\n  .mdm-psbtn span{flex:1;min-width:0}\n  .mdm-psbtn b{display:block;font:600 15px var(--ui)}\n  .mdm-psbtn small{display:block;margin-top:3px;font-size:12px;line-height:1.4;color:var(--mut)}\n  .mdm-psbtn i{font-style:normal;font-size:22px;color:var(--dim);transition:transform .2s}\n  .mdm-ps .mdm-psbtn i{transform:rotate(90deg)}\n\n  /* inputs: 16px stops iPhone zooming in when tapping a field */\n  input,select,textarea{font-size:16px!important}\n}\n\n/* ===== Data page (all screen sizes) ===== */\n.mdm-data{display:flex;flex-direction:column;gap:12px}\n.mdm-hero{padding:18px;border-radius:18px;border:1px solid var(--line);background:linear-gradient(180deg,var(--panel),color-mix(in srgb,var(--panel) 70%,var(--bg)))}\n.mdm-hero.ok{border-color:color-mix(in srgb,var(--green,#35d07f) 45%,var(--line));background:radial-gradient(120% 120% at 0 0,color-mix(in srgb,var(--green,#35d07f) 12%,transparent),transparent 60%),var(--panel)}\n.mdm-hero.warn,.mdm-hero.new{border-color:color-mix(in srgb,var(--amber) 45%,var(--line));background:radial-gradient(120% 120% at 0 0,color-mix(in srgb,var(--amber) 12%,transparent),transparent 60%),var(--panel)}\n.mdm-st{display:flex;gap:12px;align-items:flex-start}\n.mdm-st>i{flex:none;width:12px;height:12px;margin-top:6px;border-radius:50%;background:var(--amber);box-shadow:0 0 0 4px color-mix(in srgb,var(--amber) 20%,transparent)}\n.mdm-hero.ok .mdm-st>i{background:var(--green,#35d07f);box-shadow:0 0 0 4px color-mix(in srgb,var(--green,#35d07f) 20%,transparent)}\n.mdm-st b{display:block;font:600 19px/1.25 var(--ui);color:var(--ink)}\n.mdm-st p{margin:4px 0 0;font-size:13px;line-height:1.45;color:var(--mut)}\n.mdm-meta{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:16px 0 14px;padding-top:12px;border-top:1px solid var(--line2)}\n.mdm-meta small{display:block;font:500 9.5px var(--mono);letter-spacing:.1em;text-transform:uppercase;color:var(--dim)}\n.mdm-meta span{display:block;margin-top:3px;font:600 14px var(--ui);color:var(--ink)}\n.mdm-acts{display:grid;grid-template-columns:1fr 1fr;gap:8px}\n.mdm-acts .btn{min-height:46px;font-size:14px!important;white-space:nowrap}\n.mdm-files{display:grid;grid-template-columns:1fr;gap:10px}\n.mdm-file{display:flex;gap:12px;align-items:flex-start;padding:14px 15px;border:1px solid var(--line);border-radius:16px;background:var(--panel)}\n.mdm-ext{flex:none;display:grid;place-items:center;width:44px;height:44px;border-radius:12px;font:600 10.5px var(--mono);letter-spacing:.06em;color:var(--cyan);background:color-mix(in srgb,var(--cyan) 12%,var(--bg2));border:1px solid color-mix(in srgb,var(--cyan) 30%,var(--line))}\n.mdm-ext.json{color:var(--violet,#a78bfa);background:color-mix(in srgb,var(--violet,#a78bfa) 12%,var(--bg2));border-color:color-mix(in srgb,var(--violet,#a78bfa) 30%,var(--line))}\n.mdm-file b{font:600 15px var(--ui);color:var(--ink)}\n.mdm-file p{margin:3px 0 6px;font-size:12.5px;line-height:1.45;color:var(--mut)}\n.mdm-file em{font-style:normal;font:500 12px var(--ui);color:var(--cyan)}\n.mdm-file em.warn{color:var(--amber)}\n.mdm-how ol{margin:0;padding-left:20px;display:flex;flex-direction:column;gap:8px;font-size:13px;line-height:1.5;color:var(--mut)}\n.mdm-how ol b{color:var(--ink)}\n.mdm-how details{margin-top:14px;padding-top:12px;border-top:1px solid var(--line)}\n.mdm-how summary{cursor:pointer;font:600 13.5px var(--ui);color:var(--ink)}\n.mdm-how details p{font-size:12.5px;line-height:1.5;color:var(--mut)}\n@media (min-width:701px){ .mdm-files{grid-template-columns:1fr 1fr} }\n\n/* the old \"make a backup file\" banner: replaced by the iCloud status on Data */\n#banner{display:none!important}\n\n.mdm-paybar,.mdm-pset{display:none}\n@media (max-width:700px){ .mdm-paybar{display:grid} .mdm-pset{display:block} }\n", EXPCSS="/* ===== Money Desk Mobile \u00b7 phone layout inside the Expenses compartment ===== */\n@media (max-width:700px){\n  .nu-grid{gap:12px!important}\n  .s3,.s4,.s5,.s6,.s7,.s8,.s12{grid-column:span 12!important}\n  .nu-col{gap:12px!important}\n  .card{padding:15px!important;border-radius:16px!important;scroll-margin-top:calc(var(--mdm-top,56px) + 64px)}\n  .ch{flex-wrap:wrap;row-gap:4px}\n  .ch h2{white-space:nowrap}\n  .ch .hint{flex-basis:100%;margin-left:0!important;font-size:11.5px!important}\n\n  /* summary band: Started with | Now side by side, Spent this month below */\n  .hero{padding:15px!important}\n  .hero .cyc{font-size:9.5px!important;letter-spacing:.08em;margin-bottom:12px!important;line-height:1.5}\n  .hero .three{display:grid!important;grid-template-columns:repeat(2,minmax(0,1fr))}\n  .hero .three>div{min-width:0;padding:0 0 0 12px!important}\n  .hero .three>div:first-child{padding-left:0!important}\n  .hero .three>.spent{grid-column:1/-1;border-left:0!important;padding:12px 0 0!important;margin-top:12px;border-top:1px solid var(--line2)}\n  .hero .v{font-size:23px!important;white-space:nowrap}\n  .hero .spent .v{font-size:30px!important}\n  .hero .v small{font-size:10px!important;margin-right:3px}\n  .hero .n{font-size:11px!important;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}\n  .hero .bud .row{flex-wrap:wrap;gap:2px 10px;font-size:12px}\n\n  /* accounts: swipe sideways like Today */\n  .accs{display:flex!important;gap:10px!important;overflow-x:auto!important;scroll-snap-type:x mandatory;margin:0 -14px!important;padding:0 14px 2px!important;scrollbar-width:none}\n  .accs::-webkit-scrollbar{display:none}\n  .acc{flex:0 0 84%;scroll-snap-align:start}\n\n  /* review: buttons stay on one line */\n  .card .btns,.card .acts{flex-wrap:wrap;gap:6px}\n\n  *:has(>input[placeholder^=\"Search merchant\"]){flex-wrap:wrap!important;gap:8px!important}\n  input[placeholder^=\"Search merchant\"]{flex:1 1 100%!important;min-width:0;width:100%}\n  input,select,textarea{font-size:16px!important}\n}\n";
 [["pay",PAYCSS],["exp",EXPCSS]].forEach(([id,css])=>{
   const h=document.getElementById(id); if(!h||!h.shadowRoot||!css) return;
   const st=document.createElement("style"); st.id="mdm-phone"; st.textContent=css; h.shadowRoot.appendChild(st); });
@@ -4094,7 +4136,7 @@ const dk=sel=>dock.querySelector(sel);
 const svgOf=sel=>{ const b=dk(sel); const s=b&&b.querySelector("svg"); return s?s.outerHTML.replace(/width="\d+" height="\d+"/,'width="20" height="20"'):""; };
 
 /* dock order: Today · Expenses · Salary · Plan · Leaves · Exchange · Data */
-["overview","exp","salary","expend","leaves","fx","data"].map(p=>dk('[data-p="'+p+'"]')).filter(Boolean).reverse()
+["overview","exp","salary","leaves","data"].map(p=>dk('[data-p="'+p+'"]')).filter(Boolean).reverse()
   .forEach(b=>dock.prepend(b));
 
 /* More button in the dock */
@@ -4110,11 +4152,11 @@ const P=(p,l)=>`<button type="button" data-p="${p}">${svgOf('[data-p="'+p+'"]')}
 const A=(a,l)=>`<button type="button" data-a="${a}">${svgOf('[data-a="'+a+'"]')}<span>${l}</span></button>`;
 const srch=strip.querySelector("#nuK svg"); 
 sh.innerHTML=`<button type="button" class="mdm-search" data-k="1">${srch?srch.outerHTML:""}<span>Search Money Desk</span></button>
- <h4>Expenses tools</h4><div class="mdm-g">${A("load","Load SMS")}${A("budgets","Budgets")}${A("settings","Settings")}</div>
+ <h4>More</h4><div class="mdm-g mdm-g4">${P("expend","Plan")}${A("budgets","Budgets")}${A("settings","Settings")}${A("load","Load SMS")}</div>
  <h4>Appearance</h4><div class="mdm-look"><button type="button" data-l="light">Day</button><button type="button" data-l="dark">Night</button><button type="button" data-l="auto">Auto</button></div>`;
 document.body.append(bg,sh);
 
-const MORE_P=[];
+const MORE_P=["expend"];
 const curP=()=>{ const b=dock.querySelector("[data-p].on"); return b?b.dataset.p:""; };
 const mark=()=>{ const c=curP(); more.classList.toggle("on",MORE_P.includes(c));
   sh.querySelectorAll("[data-p]").forEach(b=>b.classList.toggle("on",b.dataset.p===c));
@@ -4142,7 +4184,8 @@ const JUMP={
   overview:[["Accounts",()=>ovg()&&ovg().querySelector(".nu-accts")],
     ["Alerts",()=>ovg()&&ovg().querySelector("#nuAlarms"),()=>{ const g=ovg(); return g?g.querySelectorAll("#nuAlarms li:not(.ok)").length:0; }],
     ["Activity",()=>{ const l=ovg()&&ovg().querySelector(".nu-log"); return l&&l.closest("section"); }]],
-  salary:[["Pay",card("Pay predicted")],["Calendar",card("Duty calendar")],["Breakdown",card("Pay breakdown")],["Overtime",card("Overtime")],["Extras",card("Additional")]],
+  salary:[["Salary",()=>{ const R=PR(); return R&&R.querySelector(".mdm-coming .card"); }],["Calendar",card("Duty calendar")],["Leave",card("Add leave")],["Overtime",card("Overtime")]],
+  salaryPay:[["Salary",card("Pay predicted")],["Breakdown",card("Pay breakdown")],["Shift",card("Shift settings")],["Extras",card("Additional")]],
   exp:[["Review",ecard("To review"),()=>{ const R=ER(); const t=R&&R.getElementById("rcount"); const n=t?parseInt(t.textContent):0; return n>0?n:0; }],
     ["Activity",ecard("Transactions")],["Spending",ecard("Spending by category")],["People",ecard("People")]],
   expend:[["Accounts",card("Accounts")],["Cards",card("Credit cards")],["Monthly",card("Monthly expenses")],["Extra",card("Extra-curricular")],["Summary",card("Estimated expenditure")]],
@@ -4154,13 +4197,14 @@ const curPage=()=>{ const b=dock.querySelector("[data-p].on"); return b?b.datase
 const barFor=sec=>{ if(bars.has(sec)) return bars.get(sec);
   const jb=document.createElement("nav"); jb.className="mdm-jump"; jb.setAttribute("aria-label","Sections");
   const ph=sec.querySelector(".ph"); if(ph) ph.after(jb); else sec.prepend(jb);
-  jb.addEventListener("click",e=>{ const b=e.target.closest("[data-j]"); if(!b) return; const it=(JUMP[jcur]||[])[+b.dataset.j]; const t=it&&it[1]();
+  jb.addEventListener("click",e=>{ if(e.target.closest("[data-arr]")){ window.__mdmArrange(); return; } const b=e.target.closest("[data-j]"); if(!b) return; const it=(JUMP[jcur]||[])[+b.dataset.j]; const t=it&&it[1]();
     if(t) t.scrollIntoView({behavior:"smooth",block:"start"}); });
   bars.set(sec,jb); return jb; };
-const buildJump=()=>{ jcur=curPage(); const sec=[...document.querySelectorAll("section.page")].find(s=>!s.hidden);
+const buildJump=()=>{ jcur=curPage(); if(jcur==="salary"&&payMode) jcur="salaryPay"; const sec=[...document.querySelectorAll("section.page")].find(s=>!s.hidden);
   bars.forEach(b=>b.hidden=true); if(!sec) return; const L=JUMP[jcur]; if(!L) return;
+  if(sec.id==="pg-pay"){ const sb=sec.querySelector(".mdm-seg"); const jb0=barFor(sec); if(sb&&!sb.hidden&&jb0.previousElementSibling!==sb) sb.after(jb0); }
   const jb=barFor(sec); jb.hidden=false;
-  jb.innerHTML=L.map(([l,f,n],i)=>f()?`<button type="button" data-j="${i}">${l}${n&&n()?`<b>${n()}</b>`:""}</button>`:"").join(""); spy(); };
+  jb.innerHTML=L.map(([l,f,n],i)=>f()?`<button type="button" data-j="${i}">${l}${n&&n()?`<b>${n()}</b>`:""}</button>`:"").join("")+(jcur==="overview"?'<button type="button" class="mdm-arrbtn" data-arr="1" aria-label="Arrange Today" title="Arrange Today">⇅</button>':""); spy(); };
 const spy=()=>{ const L=JUMP[jcur]; if(!L) return; let on=-1;
   let best=-1e9; L.forEach(([,f],i)=>{ const t=f(); if(!t) return; const y=t.getBoundingClientRect().top; if(y<innerHeight*.45&&y>best){ best=y; on=i; } });
   bars.forEach(b=>b.querySelectorAll("button").forEach(x=>x.classList.toggle("on",+x.dataset.j===on))); };
@@ -4204,21 +4248,22 @@ const SY=()=>window.__mdmSync;
 const dataPage=()=>{ const R=PR(); if(!R||!SY()) return; const host=R.querySelector(".mdm-data"); if(!host) return;
   const st=SY().state(), info=window.__mdmExp&&window.__mdmExp.info?window.__mdmExp.info():{sms:0};
   const mode=!st.loaded?"new":st.dirty?"warn":"ok";
-  const head={new:["No files loaded yet","Load Total.txt and expense_data.json to start."],
+  const head={new:["No files loaded yet","First time on this iPhone: tap Update and pick both files."],
     warn:["Changes not saved to iCloud","expense_data.json in iCloud is behind this iPhone. Save to bring it up to date."],
     ok:["Everything is saved","This iPhone and expense_data.json in iCloud have the same data."]}[mode];
   const html=`<section class="mdm-hero ${mode}">
    <div class="mdm-st"><i></i><div><b>${head[0]}</b><p>${head[1]}</p></div></div>
-   <div class="mdm-meta"><div><small>Last loaded</small><span>${when(st.loaded)}</span></div><div><small>In step with iCloud</small><span>${when(st.saved)}</span></div></div>
-   <div class="mdm-acts"><button type="button" class="btn alt" data-d="load">📥 Load latest</button><button type="button" class="btn" data-d="save">☁️ Save to iCloud</button></div>
+   <div class="mdm-meta"><div><small>Last update</small><span>${when(st.loaded)}</span></div><div><small>In step with iCloud</small><span>${when(st.saved)}</span></div></div>
+   <div class="mdm-acts"><button type="button" class="btn alt" data-d="load">📥 Update</button><button type="button" class="btn" data-d="save">☁️ Save to iCloud</button></div>
   </section>
   <div class="mdm-files">
-   <div class="mdm-file"><span class="mdm-ext">TXT</span><div><b>Total.txt</b><p>Bank SMS, added by your SMS shortcut. This app only reads it.</p><em>${info.sms?info.sms+" SMS on this iPhone":"Not loaded yet"}</em></div></div>
+   <div class="mdm-file"><span class="mdm-ext">TXT</span><div><b>Total.txt</b><p>Bank SMS, added by your SMS shortcut. This app only reads it.</p><em>${info.sms?info.sms+" SMS on this iPhone · updated "+when(st.loaded):"Not loaded yet"}</em></div></div>
    <div class="mdm-file"><span class="mdm-ext json">JSON</span><div><b>expense_data.json</b><p>Everything else: Shift Pay, leave, plan, exchanges and expense rules. This app reads it and saves it back.</p><em class="${st.dirty?"warn":""}">${!st.loaded?"Not loaded yet":st.dirty?"Behind this iPhone: save to update":"Up to date"}</em></div></div>
   </div>
   <div class="card mdm-how"><div class="nu-ch"><span class="tag">HOW IT WORKS</span></div>
    <ol><li><b>New SMS</b> go into <b>Total.txt</b> through your SMS shortcut.</li>
-   <li><b>Load latest</b>: pick <b>both</b> files in iCloud Drive › Shortcuts (tap Select, then both).</li>
+   <li><b>Update</b> (Today, Expenses or here): pick <b>Total.txt</b> in iCloud Drive › Shortcuts. That's all you need day to day.</li>
+   <li><b>First time on a new iPhone:</b> tap Update, then Select and pick <b>both</b> files.</li>
    <li><b>Save to iCloud</b> runs the <b>Save Expenses</b> shortcut, which replaces expense_data.json.</li></ol>
    <details><summary>Shortcut didn’t run?</summary><p>Save a copy of expense_data.json through the Share sheet instead: choose <b>Save to Files</b> › iCloud Drive › Shortcuts › <b>Replace</b>.</p>
    <button type="button" class="btn alt" data-d="copy">Save a copy of expense_data.json</button></details></div>`;
@@ -4229,14 +4274,98 @@ const hookData=()=>{ const R=PR(); const host=R&&R.querySelector(".mdm-data"); i
 /* note when the two files have been picked */
 const ERt=ER();
 if(ERt) ERt.addEventListener("change",e=>{ const fin=e.target; if(!fin||fin.id!=="file"||!fin.files) return; const names=[...fin.files].map(f=>f.name); if(!names.length) return;
-  setTimeout(()=>{ SY().markLoaded(names.join(", "),names.some(n=>/\.json$/i.test(n))); dataPage(); syncDot(); },2500); },true);
+  const before=SY().dirtyAt();
+  setTimeout(()=>{ SY().markLoaded(names.join(", "),names.some(n=>/\.json$/i.test(n)),before); dataPage(); syncDot(); },2500); },true);
+/* Update button on Today */
+const ovPh=document.querySelector("#pg-overview .ph");
+if(ovPh&&!ovPh.querySelector(".mdm-upd")){ const u=document.createElement("button"); u.type="button"; u.className="mdm-upd"; u.innerHTML="📥 Update";
+  u.title="Load the latest Total.txt"; u.onclick=()=>SY().load(); ovPh.appendChild(u); }
 /* top-bar light: green = saved, amber = changes not saved (or nothing loaded) */
 const syncDot=()=>{ const b=document.getElementById("nuSync"); if(!b||!SY()) return; const st=SY().state();
   b.className="nu-sync "+(st.loaded&&!st.dirty?"ok":"warn"); b.title=!st.loaded?"No files loaded yet":st.dirty?"Changes not saved to iCloud":"Everything is saved"; };
 /* first open on this iPhone: no Shift Pay set-up box; start on Data so the two files can be loaded */
 if(SY()&&!SY().state().loaded){ const R=PR(); const d=R&&R.getElementById("sdlg"); if(d&&d.open) d.close(); setTimeout(()=>window.__mdmGo&&window.__mdmGo("data"),0); }
 setInterval(()=>{ syncDot(); if(curPage()==="data") dataPage(); },4000);
-let jt=0; const later=()=>{ clearTimeout(jt); jt=setTimeout(()=>{ markNil(); try{ leaveLine(); hookData(); dataPage(); syncDot(); }catch(e){} buildJump(); },60); };
+/* Duty tab (iPhone): duty entries only, plus the coming months' predicted salary.
+   Tapping a month (or the salary box on Today) opens the Pay view: every pay option, with Plan one tap away. */
+let payMode=false, payFrom="";
+/* leaving the Pay view puts the app back on the month you were on */
+const exitPay=()=>{ if(payFrom&&window.__mdmPay&&window.__mdmPay.mon()!==payFrom) setMonthTo(payFrom); payFrom=""; };
+const MNS=["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"];
+const addMon=(m,n)=>{ const [y,mm]=m.split("-").map(Number); const d=new Date(Date.UTC(y,mm-1+n,1)); return d.getUTCFullYear()+"-"+String(d.getUTCMonth()+1).padStart(2,"0"); };
+const f3=n=>Number(n).toLocaleString("en-US",{minimumFractionDigits:3,maximumFractionDigits:3});
+const setMonthTo=m=>{ const P=window.__mdmPay; if(!P) return; let guard=24;
+  while(P.mon()<m&&guard--) document.getElementById("mNext").click();
+  while(P.mon()>m&&guard--) document.getElementById("mPrev").click(); };
+const segBar=()=>{ const sec=document.getElementById("pg-pay"); if(!sec) return null; let b=sec.querySelector(".mdm-seg");
+  if(!b){ b=document.createElement("nav"); b.className="mdm-seg"; b.setAttribute("aria-label","Pay and plan");
+    b.innerHTML='<button type="button" class="mdm-back" data-s="duty">‹ Duty</button><div class="mdm-segs"><button type="button" data-s="pay">Pay</button><button type="button" data-s="plan">Plan</button></div>';
+    const ph=sec.querySelector(".ph"); if(ph) ph.after(b); else sec.prepend(b);
+    b.addEventListener("click",e=>{ const t=e.target.closest("[data-s]"); if(!t) return; const s=t.dataset.s;
+      if(s==="duty"){ window.__mdmGo("salary"); payMode=false; exitPay(); }
+      else if(s==="pay"){ window.__mdmGo("salary"); payMode=true; }
+      else { window.__mdmGo("expend"); payMode=true; }
+      later(); scrollTo(0,0); }); }
+  return b; };
+window.__mdmPayView=m=>{ window.__mdmGo("salary"); payMode=true; if(!payFrom&&window.__mdmPay) payFrom=window.__mdmPay.mon(); if(m) setMonthTo(m); later(); scrollTo(0,0); };
+const dutyPage=()=>{ const R=PR(); if(!R) return; const pg=R.querySelector('.nu-page[data-p="s"]'); if(!pg) return;
+  pg.classList.add("mdm-duty"); const c=curPage();
+  if(c!=="salary"&&c!=="expend") payMode=false;
+  pg.classList.toggle("mdm-paymode",payMode);
+  const sb=segBar(); if(sb){ const show=(c==="salary"&&payMode)||(c==="expend"&&payMode); sb.hidden=!show;
+    sb.querySelectorAll(".mdm-segs button").forEach(x=>x.classList.toggle("on",(x.dataset.s==="pay"&&c==="salary")||(x.dataset.s==="plan"&&c==="expend"))); }
+  const sec=document.getElementById("pg-pay"), h1=sec&&sec.querySelector(".ph h1"), kick=sec&&sec.querySelector(".ph .kick,.ph .k,.ph small");
+  if(h1&&c==="salary") h1.textContent=payMode?"Pay":"Duty";
+  const sub=sec&&sec.querySelector(".ph p"); if(sub&&c==="salary"&&!payMode){ const t=sub.textContent, m=t.match(/work period .*/i); if(m&&t!==m[0].replace(/^w/,"W")) sub.textContent=m[0].replace(/^w/,"W"); }
+  /* coming months' salary */
+  let co=pg.querySelector(".mdm-coming"); const P=window.__mdmPay;
+  if(!co&&P){ co=document.createElement("div"); co.className="s12 mdm-coming"; pg.append(co);
+    co.addEventListener("click",e=>{ const t=e.target.closest("[data-m]"); if(t) window.__mdmPayView(t.dataset.m); }); }
+  if(co&&P&&!payMode){ const m0=P.mon(); const ms=[0,1,2].map(i=>addMon(m0,i));
+    const html=`<div class="card"><div class="nu-ch"><span class="tag">PAY</span><h2>Coming salary</h2></div><div class="mdm-months">`+
+      ms.map((m,i)=>{ const r=P.predict(m); const [y,mm]=m.split("-");
+        return `<button type="button" data-m="${m}"><small>${MNS[+mm-1]} ${y}</small><b>${r?f3(r.net):"–"}</b><em>in hand ›</em></button>`; }).join("")+
+      `</div><p class="mdm-hint">Predicted from your duty, leave and pay settings. Tap a month for full pay details and Plan.</p></div>`;
+    if(co.dataset.h!==html){ co.dataset.h=html; co.innerHTML=html; } } };
+/* leaving the Duty tab through the dock always comes back to the duty entries */
+dock.addEventListener("click",e=>{ if(e.target.closest('[data-p]')){ payMode=false; if(e.isTrusted) setTimeout(exitPay,0); } },true);
+/* Today: the salary box opens the Pay view */
+const ovEl=document.getElementById("ov");
+if(ovEl) ovEl.addEventListener("click",e=>{ const k=e.target.closest(".nu-kpi"); if(!k) return; const l=(k.querySelector(".lab")||{}).textContent||"";
+  if(/salary/i.test(l)){ e.preventDefault(); e.stopPropagation(); window.__mdmPayView(); } },true);
+const markTiles=()=>{ document.querySelectorAll("#ov .nu-kpi").forEach(k=>{ const l=(k.querySelector(".lab")||{}).textContent||""; k.classList.toggle("mdm-tap",/salary/i.test(l)); }); };
+/* Today: choose the order of the account cards and the month boxes (kept on this iPhone only) */
+const ORD_KEY="desk_today_order";
+const keyOf=el=>{ const t=(el.querySelector(".tag")||{}).textContent||""; const l=((el.querySelector(".lab")||{}).textContent||"").replace(/\s+/g," ").trim();
+  return el.classList.contains("nu-acct")?"a:"+(t.trim()||l):"k:"+(t.trim()||l); };
+const nameOf=el=>{ const l=((el.querySelector(".lab")||{}).childNodes[0]||{}).textContent||(el.querySelector(".lab")||{}).textContent||"";
+  const t=((el.querySelector(".tag")||{}).textContent||"").trim(); return (l.replace(/\s+/g," ").trim()||"Box")+(el.classList.contains("nu-acct")&&/\d/.test(t)?" · "+t.replace(/^(ACCOUNT|CARD)\s*/,""):""); };
+const getOrd=()=>{ try{ return JSON.parse(localStorage.getItem(ORD_KEY)||"[]"); }catch(e){ return []; } };
+const arrange=()=>{ const g=ovg(); if(!g) return; const ord=getOrd(); const pos=k=>{ const i=ord.indexOf(k); return i<0?500:i; };
+  const ac=g.querySelector(".nu-accts"); if(ac) [...ac.querySelectorAll(".nu-acct")].forEach(el=>el.style.order=pos(keyOf(el)));
+  const ks=[...g.querySelectorAll(":scope>.nu-kpi")]; if(!ks.length) return;
+  [...g.children].forEach((el,i)=>{ if(!el.classList.contains("nu-kpi")) el.style.order=el.contains(ac)||el===ac?0:1000+i; });
+  ks.forEach(el=>el.style.order=100+pos(keyOf(el))); };
+const ar=document.createElement("div"); ar.className="mdm-sheet mdm-arr"; ar.setAttribute("role","dialog"); ar.setAttribute("aria-label","Arrange Today");
+const arBg=document.createElement("div"); arBg.className="mdm-sheet-bg"; document.body.append(arBg,ar);
+const arOpen=v=>{ if(v) arDraw(); arBg.classList.toggle("open",v); ar.classList.toggle("open",v); };
+arBg.onclick=()=>arOpen(false);
+const arDraw=()=>{ const g=ovg(); if(!g) return; const ord=getOrd(); const sort=list=>list.sort((a,b)=>{ const ia=ord.indexOf(a[0]),ib=ord.indexOf(b[0]); return (ia<0?500:ia)-(ib<0?500:ib); });
+  const acc=sort([...g.querySelectorAll(".nu-acct")].map(el=>[keyOf(el),nameOf(el)])), kp=sort([...g.querySelectorAll(":scope>.nu-kpi")].map(el=>[keyOf(el),nameOf(el)]));
+  const rows=(L,grp)=>L.map(([k,n],i)=>`<li><span>${n}</span><button type="button" data-k="${k}" data-g="${grp}" data-d="-1" ${i===0?"disabled":""} aria-label="Move up">↑</button><button type="button" data-k="${k}" data-g="${grp}" data-d="1" ${i===L.length-1?"disabled":""} aria-label="Move down">↓</button></li>`).join("");
+  ar.innerHTML=`<h4>Accounts · first is shown first</h4><ul>${rows(acc,"a")}</ul><h4>Month boxes</h4><ul>${rows(kp,"k")}</ul>
+   <div class="mdm-arr-acts"><button type="button" class="btn alt" data-r="1">Reset</button><button type="button" class="btn" data-x="1">Done</button></div>`;
+  ar.dataset.acc=JSON.stringify(acc.map(x=>x[0])); ar.dataset.kp=JSON.stringify(kp.map(x=>x[0])); };
+ar.addEventListener("click",e=>{ const b=e.target.closest("button"); if(!b) return;
+  if(b.dataset.x){ arOpen(false); return; }
+  if(b.dataset.r){ try{ localStorage.removeItem(ORD_KEY); }catch(x){} arDraw(); arrange(); return; }
+  if(b.dataset.k){ const acc=JSON.parse(ar.dataset.acc), kp=JSON.parse(ar.dataset.kp); const L=b.dataset.g==="a"?acc:kp; const i=L.indexOf(b.dataset.k), j2=i+(+b.dataset.d);
+    if(i<0||j2<0||j2>=L.length) return; [L[i],L[j2]]=[L[j2],L[i]];
+    try{ localStorage.setItem(ORD_KEY,JSON.stringify(acc.concat(kp))); }catch(x){}
+    arDraw(); arrange(); const a=ovg()&&ovg().querySelector(".nu-accts"); if(a) a.scrollLeft=0; } });
+window.__mdmArrange=()=>arOpen(true);
+
+let jt=0; const later=()=>{ clearTimeout(jt); jt=setTimeout(()=>{ markNil(); try{ leaveLine(); dutyPage(); markTiles(); arrange(); hookData(); dataPage(); syncDot(); }catch(e){} buildJump(); },60); };
 new MutationObserver(later).observe(dock,{subtree:true,attributes:true,attributeFilter:["class"]});
 const ov=document.getElementById("ov"); if(ov) new MutationObserver(later).observe(ov,{childList:true});
 if(PR()) new MutationObserver(later).observe(PR(),{childList:true,subtree:true});
