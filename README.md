@@ -11,7 +11,7 @@ Shift Pay, leave, expenses, plan and exchanges in one offline app.
 
 ## Offline screen lock
 
-Open the updated app online once to refresh the offline cache. On **Today**, tap
+Open the updated app online once to refresh the offline cache. Open **⋯ More** at the top right and tap
 **Set PIN** and enter the same six digits twice. Use **Lock now** to test it.
 After setup, opening or reloading the app, switching apps or hiding the tab
 requires unlocking. Switching to Shortcuts can also trigger the lock.
