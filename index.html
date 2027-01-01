@@ -494,6 +494,150 @@ html.private .nu-p .money,html.private .nu-flowsvg .money{filter:blur(7px)}
 </style>
 </head>
 <body>
+<style>
+html[data-locked] body > :not(#pinGate){opacity:0!important;pointer-events:none!important}
+#pinGate::backdrop{background:#091522}
+#pinGate{background:#122438;color:#fff;border:1px solid #334963;border-radius:22px;padding:24px;width:min(350px,90vw);box-sizing:border-box;font:16px/1.45 system-ui;margin:auto}
+#pinGate h2{font-size:23px;margin:0 0 12px}
+#pinGate p{font-size:14px;color:#cedbea;margin:10px 0}
+#pinGate input,#pinGate button{display:block;width:100%;padding:12px;border-radius:12px;margin-top:10px;box-sizing:border-box;font:600 16px system-ui}
+#pinGate input{background:#091522;color:white;border:1px solid #789;text-align:center;letter-spacing:.5em}
+#pinGate button,#pinAction{background:#89ecd1;color:#082625;border:0;cursor:pointer}
+#pinGate #pinCancel{background:transparent;color:white}
+#pinGate [hidden]{display:none!important}
+#pinAction{padding:10px 14px;border-radius:20px;font:600 14px system-ui;white-space:nowrap}
+</style>
+<dialog id="pinGate" aria-labelledby="pinTitle">
+  <h2 id="pinTitle">Money Desk</h2>
+  <p id="pinNote" role="status"></p>
+  <input id="pinDigits" type="password" inputmode="numeric" maxlength="6" autocomplete="off" aria-label="Six-digit PIN">
+  <button type="button" id="pinGo">Unlock</button>
+  <button type="button" id="pinCancel" hidden>Cancel</button>
+</dialog>
+<script>
+(() => {
+  const byId = id => document.getElementById(id);
+  const gate = byId("pinGate"), digits = byId("pinDigits"), go = byId("pinGo");
+  const note = byId("pinNote"), cancel = byId("pinCancel");
+  // The existing Storage wrapper prefixes these with mdm_ and ignores desk_ for sync.
+  const key = "desk_pin_v1", delayKey = "desk_pin_delay";
+  const read = () => localStorage.getItem(key);
+  let epoch = 0, mode, pending, active = null;
+  function label() {
+    const action = byId("pinAction");
+    if (action) action.textContent = active ? "Lock now" : "Set PIN";
+  }
+  function show(next, message) {
+    epoch++;
+    mode = next;
+    digits.value = "";
+    go.disabled = false;
+    cancel.hidden = next === "unlock" || next === "error";
+    byId("pinTitle").textContent = {setup:"Create a PIN",confirm:"Confirm PIN",unlock:"Money Desk locked",error:"Cannot open Money Desk"}[next];
+    go.textContent = {setup:"Continue",confirm:"Enable lock",unlock:"Unlock",error:"Retry"}[next];
+    digits.hidden = next === "error";
+    note.textContent = message;
+    document.documentElement.setAttribute("data-locked","");
+    if (!gate.open) gate.showModal();
+    if (!document.hidden && !digits.hidden) digits.focus();
+  }
+  function closeGate() {
+    epoch++;
+    pending = mode = null;
+    digits.value = "";
+    gate.close();
+    document.documentElement.removeAttribute("data-locked");
+    label();
+  }
+  function error() {
+    pending = null;
+    show("error","Check browser storage and open the app over HTTPS. Your records have not been reset.");
+  }
+  function lock() {
+    pending = null;
+    try {
+      const saved = read();
+      if (!saved && active !== null) return error();
+      if (saved === null) return closeGate();
+      active = saved;
+      label();
+      show("unlock","Enter your six-digit PIN.");
+    } catch { error(); }
+  }
+  async function derive(pin, salt) {
+    const material = await crypto.subtle.importKey("raw",new TextEncoder().encode(pin),"PBKDF2",false,["deriveBits"]);
+    const bits = await crypto.subtle.deriveBits({name:"PBKDF2",hash:"SHA-256",iterations:600000,salt:new Uint8Array(salt)},material,256);
+    return btoa(String.fromCharCode(...new Uint8Array(bits)));
+  }
+  async function submit() {
+    if (go.disabled || document.hidden) return;
+    if (mode === "error") return lock();
+    const pin = digits.value;
+    digits.value = "";
+    if (!/^[0-9]{6}$/.test(pin)) {
+      note.textContent = "Use exactly six digits.";
+      return;
+    }
+    if (mode === "setup") {
+      pending = pin;
+      return show("confirm","Enter the same PIN again.");
+    }
+    const creating = mode === "confirm";
+    if (creating && pending !== pin) {
+      pending = null;
+      return show("setup","PINs did not match. Choose six digits again.");
+    }
+    const ticket = epoch;
+    go.disabled = true;
+    try {
+      const delay = JSON.parse(localStorage.getItem(delayKey) || '{"count":0,"until":0}');
+      if (!creating && delay.until > Date.now()) {
+        note.textContent = "Try again in " + Math.ceil((delay.until-Date.now())/1000) + " seconds.";
+        return;
+      }
+      const record = creating ? {salt:Array.from(crypto.getRandomValues(new Uint8Array(16)))} : JSON.parse(active);
+      const hash = await derive(pin,record.salt);
+      // A background transition or a change in another tab invalidates this attempt.
+      if (ticket !== epoch || document.hidden) return;
+      if (read() !== active) return lock();
+      if (creating) {
+        active = JSON.stringify({salt:record.salt,hash});
+        try { localStorage.setItem(key,active); }
+        catch (e) { active = null; throw e; }
+      } else if (hash !== record.hash) {
+        delay.count++;
+        if (delay.count >= 5) delay.until = Date.now()+30000;
+        localStorage.setItem(delayKey,JSON.stringify(delay));
+        note.textContent = delay.count >= 5 ? "Incorrect PIN. Wait 30 seconds." : "Incorrect PIN. Try again.";
+        digits.focus();
+        return;
+      }
+      localStorage.removeItem(delayKey);
+      closeGate();
+    } catch { if (ticket === epoch) error(); }
+    finally { if (ticket === epoch) go.disabled = false; }
+  }
+  gate.oncancel = e => { e.preventDefault(); if (!cancel.hidden) closeGate(); };
+  cancel.onclick = closeGate;
+  go.onclick = submit;
+  gate.addEventListener("keydown",e => {
+    e.stopPropagation();
+    if (e.key === "Enter" && e.target === digits) { e.preventDefault(); submit(); }
+  });
+  document.addEventListener("DOMContentLoaded",() => {
+    label();
+    byId("pinAction").onclick = () => {
+      if (active) return lock();
+      show("setup","Choose six digits. This locks the screen on this device only. Keep a backup. A forgotten PIN cannot be recovered.");
+    };
+  });
+  document.addEventListener("visibilitychange",() => { if (document.hidden) lock(); });
+  window.addEventListener("pagehide",lock);
+  window.addEventListener("pageshow",e => { if (e.persisted) lock(); });
+  window.addEventListener("storage",e => { if (e.key === null || e.key === "mdm_"+key) lock(); });
+  lock();
+})();
+</script>
 <div class="app">
 <aside class="side">
   <div class="brand"><div class="logo">KD</div><div><b>Money Desk</b><small id="verTag"></small></div></div>
@@ -530,6 +674,7 @@ html.private .nu-p .money,html.private .nu-flowsvg .money{filter:blur(7px)}
   </header>
   <section class="page" id="pg-overview">
     <div class="ph"><div><h1>Today</h1><p id="ovSub"></p></div></div>
+    <button type="button" id="pinAction">Set PIN</button>
     <div id="ov"></div>
   </section>
   <section class="page" id="pg-pay" hidden>
