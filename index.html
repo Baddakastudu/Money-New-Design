@@ -558,7 +558,9 @@ html[data-locked] body > :not(#pinGate){opacity:0!important;pointer-events:none!
   async function usePasskey(enroll) {
     const ticket = epoch, controller = new AbortController();
     request = controller;
-    go.disabled = bio.disabled = digits.disabled = true;
+    go.disabled = bio.disabled = true;
+    digits.disabled = enroll;
+    if (!enroll) note.textContent = "Waiting for Face ID… Enter your PIN to use it instead.";
     digits.value = "";
     const current = () => ticket===epoch && !document.hidden && !controller.signal.aborted;
     try {
@@ -601,10 +603,39 @@ html[data-locked] body > :not(#pinGate){opacity:0!important;pointer-events:none!
         ? "Passkey setup did not finish. Retry or cancel to keep PIN only."
         : "Face ID did not finish. Retry or enter your PIN.";
     } finally {
-      if (ticket===epoch) { stopRequest(); go.disabled = false; }
+      if (ticket===epoch) {
+        stopRequest(); go.disabled = false;
+        if (!enroll && !document.hidden) digits.focus();
+      }
     }
   }
-  bio.onclick = () => { if (mode==="unlock" && !request) usePasskey(false); };
+  // Only a new visit or a background transition arms automatic unlock.
+  // Focus can fire repeatedly while the system passkey sheet opens and closes.
+  let autoPending = true;
+  function onReturn() {
+    if (!autoPending || document.hidden || !document.hasFocus()) return;
+    autoPending = false;
+    if (mode!=="unlock" || request || go.disabled || digits.value) return;
+    if (bio.hidden) digits.focus();
+    else usePasskey(false);
+  }
+  function onLeave() {
+    autoPending = true;
+    lock();
+  }
+  digits.addEventListener("input",() => {
+    if (mode!=="unlock") return;
+    autoPending = false;
+    if (!request) return;
+    epoch++;
+    stopRequest();
+    go.disabled = false;
+    note.textContent = "Enter your six-digit PIN.";
+  });
+  bio.onclick = () => {
+    autoPending = false;
+    if (mode==="unlock" && !request && !go.disabled) usePasskey(false);
+  };
 
   function label() {
     const action = byId("pinAction");
@@ -635,6 +666,7 @@ html[data-locked] body > :not(#pinGate){opacity:0!important;pointer-events:none!
   function closeGate() {
     epoch++;
     stopRequest();
+    autoPending = false;
     pending = mode = null;
     digits.value = "";
     gate.close();
@@ -727,13 +759,17 @@ html[data-locked] body > :not(#pinGate){opacity:0!important;pointer-events:none!
       show(remove?"disable":"enable",remove ? "Enter your Money Desk PIN to unlink the passkey here. It remains in your password manager." : "Confirm your Money Desk PIN to add a passkey.");
     };
     byId("pinAction").onclick = () => {
-      if (active) return lock();
+      if (active) { autoPending = false; return lock(); }
       show("setup","Choose six digits. This locks the screen on this device only. Keep a backup. A forgotten PIN cannot be recovered.");
     };
   });
-  document.addEventListener("visibilitychange",() => { if (document.hidden) lock(); });
-  window.addEventListener("pagehide",lock);
-  window.addEventListener("pageshow",e => { if (e.persisted) lock(); });
+  document.addEventListener("visibilitychange",() => {
+    if (document.hidden) onLeave();
+    else onReturn();
+  });
+  window.addEventListener("pagehide",onLeave);
+  window.addEventListener("pageshow",onReturn);
+  window.addEventListener("focus",onReturn);
   window.addEventListener("storage",e => { if (e.key === null || e.key === "mdm_"+key || e.key === "mdm_"+bioKey) lock(); });
   lock();
 })();
