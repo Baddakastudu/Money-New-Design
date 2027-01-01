@@ -502,10 +502,9 @@ html[data-locked] body > :not(#pinGate){opacity:0!important;pointer-events:none!
 #pinGate p{font-size:14px;color:#cedbea;margin:10px 0}
 #pinGate input,#pinGate button{display:block;width:100%;padding:12px;border-radius:12px;margin-top:10px;box-sizing:border-box;font:600 16px system-ui}
 #pinGate input{background:#091522;color:white;border:1px solid #789;text-align:center;letter-spacing:.5em}
-#pinGate button,#pinAction{background:#89ecd1;color:#082625;border:0;cursor:pointer}
+#pinGate button{background:#89ecd1;color:#082625;border:0;cursor:pointer}
 #pinGate #pinCancel{background:transparent;color:white}
 #pinGate [hidden]{display:none!important}
-#pinAction{padding:10px 14px;border-radius:20px;font:600 14px system-ui;white-space:nowrap}
 </style>
 <dialog id="pinGate" aria-labelledby="pinTitle">
   <h2 id="pinTitle">Money Desk</h2>
@@ -525,7 +524,7 @@ html[data-locked] body > :not(#pinGate){opacity:0!important;pointer-events:none!
   let epoch = 0, mode, pending, active = null;
   function label() {
     const action = byId("pinAction");
-    if (action) action.textContent = active ? "Lock now" : "Set PIN";
+    if (action) action.querySelector("span").textContent = active ? "Lock now" : "Set PIN";
   }
   function show(next, message) {
     epoch++;
@@ -674,7 +673,6 @@ html[data-locked] body > :not(#pinGate){opacity:0!important;pointer-events:none!
   </header>
   <section class="page" id="pg-overview">
     <div class="ph"><div><h1>Today</h1><p id="ovSub"></p></div></div>
-    <button type="button" id="pinAction">Set PIN</button>
     <div id="ov"></div>
   </section>
   <section class="page" id="pg-pay" hidden>
@@ -4205,7 +4203,9 @@ window.__desk={go,setMonth,get month(){return M},renderOverview};
   .nu-log .ts{font-size:10px;letter-spacing:0}
   .nu-log .a{font-size:14px}
 }
-.mdm-more{display:none}
+.nu-strip .mdm-more{display:grid}
+.mdm-sheet[aria-label="More"]{max-height:85dvh;overflow-y:auto}
+@media (min-width:701px){.mdm-sheet[aria-label="More"]{left:auto;width:360px}}
 @media (min-width:701px){ .mdm-jump{display:none!important} }
 .mdm-jump[hidden]{display:none!important}
 .nu-strip .mdm-more.on{color:var(--cyan)}
@@ -4291,7 +4291,7 @@ const svgOf=sel=>{ const b=dk(sel); const s=b&&b.querySelector("svg"); return s?
 
 /* More button in the dock */
 const more=document.createElement("button"); more.type="button"; more.className="mdm-more";
-more.className="nu-ib mdm-more"; more.title="More";
+more.className="nu-ib mdm-more"; more.title="More"; more.setAttribute("aria-label","More");
 more.innerHTML='<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/></svg>';
 strip.appendChild(more);
 
@@ -4303,6 +4303,7 @@ const A=(a,l)=>`<button type="button" data-a="${a}">${svgOf('[data-a="'+a+'"]')}
 const srch=strip.querySelector("#nuK svg"); 
 sh.innerHTML=`<button type="button" class="mdm-search" data-k="1">${srch?srch.outerHTML:""}<span>Search Money Desk</span></button>
  <h4>More</h4><div class="mdm-g mdm-g4">${P("expend","Plan")}${A("budgets","Budgets")}${A("settings","Settings")}${A("load","Load SMS")}</div>
+ <button type="button" class="mdm-search" id="pinAction"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="4" y="10" width="16" height="11" rx="3"/><path d="M8 10V7a4 4 0 0 1 8 0v3M12 14v3"/></svg><span>Set PIN</span></button>
  <h4>Appearance</h4><div class="mdm-look"><button type="button" data-l="light">Day</button><button type="button" data-l="dark">Night</button><button type="button" data-l="auto">Auto</button></div>`;
 document.body.append(bg,sh);
 
