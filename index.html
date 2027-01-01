@@ -494,250 +494,6 @@ html.private .nu-p .money,html.private .nu-flowsvg .money{filter:blur(7px)}
 </style>
 </head>
 <body>
-<style>
-html[data-locked] body > :not(#pinGate){opacity:0!important;pointer-events:none!important}
-#pinGate::backdrop{background:#091522}
-#pinGate{background:#122438;color:#fff;border:1px solid #334963;border-radius:22px;padding:24px;width:min(350px,90vw);box-sizing:border-box;font:16px/1.45 system-ui;margin:auto}
-#pinGate h2{font-size:23px;margin:0 0 12px}
-#pinGate p{font-size:14px;color:#cedbea;margin:10px 0}
-#pinGate input,#pinGate button{display:block;width:100%;padding:12px;border-radius:12px;margin-top:10px;box-sizing:border-box;font:600 16px system-ui}
-#pinGate input{background:#091522;color:white;border:1px solid #789;text-align:center;letter-spacing:.5em}
-#pinGate button{background:#89ecd1;color:#082625;border:0;cursor:pointer}
-#pinGate #pinCancel{background:transparent;color:white}
-#bioSettings[hidden],#pinGate [hidden]{display:none!important}
-</style>
-<dialog id="pinGate" aria-labelledby="pinTitle">
-  <h2 id="pinTitle">Money Desk</h2>
-  <p id="pinNote" role="status"></p>
-  <input id="pinDigits" type="password" inputmode="numeric" maxlength="6" autocomplete="off" aria-label="Six-digit PIN">
-  <button type="button" id="pinGo">Unlock</button>
-  <button type="button" id="bioUnlock" hidden>Use Face ID / passkey</button>
-  <button type="button" id="pinCancel" hidden>Cancel</button>
-</dialog>
-<script>
-(() => {
-  const byId = id => document.getElementById(id);
-  const gate = byId("pinGate"), digits = byId("pinDigits"), go = byId("pinGo");
-  const note = byId("pinNote"), cancel = byId("pinCancel");
-  // The existing Storage wrapper prefixes these with mdm_ and ignores desk_ for sync.
-  const key = "desk_pin_v1", delayKey = "desk_pin_delay";
-  const read = () => localStorage.getItem(key);
-  let epoch = 0, mode, pending, active = null;
-  // WebAuthn verifies a fresh challenge locally. Only the public key and ID are saved.
-  const bioKey = "desk_passkey_v1", bio = byId("bioUnlock");
-  const rp = location.hostname, encoder = new TextEncoder();
-  let request;
-  const random = () => crypto.getRandomValues(new Uint8Array(32));
-  const encode = bytes => btoa(String.fromCharCode(...new Uint8Array(bytes)))
-    .replaceAll("+","-").replaceAll("/","_").replace(/=+$/,"");
-  const decode = value => Uint8Array.from(atob(value.replaceAll("-","+").replaceAll("_","/")), c=>c.charCodeAt(0));
-  const digest = bytes => crypto.subtle.digest("SHA-256",bytes);
-  const supported = !!(window.isSecureContext && window.PublicKeyCredential && navigator.credentials);
-  function stopRequest() {
-    request?.abort();
-    request = null;
-    bio.disabled = false;
-    digits.disabled = false;
-  }
-  // WebAuthn uses ASN.1 DER for ES256. Web Crypto expects two 32-byte integers.
-  function signatureBytes(buffer) {
-    const data = new Uint8Array(buffer), result = new Uint8Array(64);
-    if (data[0]!==48 || data[1]!==data.length-2) throw Error();
-    let pos = 2;
-    for (const offset of [0,32]) {
-      if (data[pos++]!==2) throw Error();
-      const n = data[pos++];
-      if (!n || n>33 || pos+n>data.length || data[pos]>=128 ||
-          (n>1 && data[pos]===0 && data[pos+1]<128)) throw Error();
-      result.set(data.slice(pos+(n===33?1:0),pos+n),offset+32-Math.min(n,32));
-      pos += n;
-    }
-    if (pos!==data.length) throw Error();
-    return result;
-  }
-  async function usePasskey(enroll) {
-    const ticket = epoch, controller = new AbortController();
-    request = controller;
-    go.disabled = bio.disabled = digits.disabled = true;
-    digits.value = "";
-    const current = () => ticket===epoch && !document.hidden && !controller.signal.aborted;
-    try {
-      const saved = localStorage.getItem(bioKey);
-      const challenge = random(), common = {challenge,timeout:60000,userVerification:"required"};
-      const stored = enroll ? null : JSON.parse(saved);
-      const credential = enroll
-        ? await navigator.credentials.create({signal:controller.signal,publicKey:{
-            challenge,timeout:60000,rp:{id:rp,name:"Money Desk"},
-            user:{id:random(),name:"Money Desk "+encode(random()).slice(0,6),displayName:"Money Desk"},
-            pubKeyCredParams:[{type:"public-key",alg:-7}],attestation:"none",
-            authenticatorSelection:{authenticatorAttachment:"platform",residentKey:"required",requireResidentKey:true,userVerification:"required"}
-          }})
-        : await navigator.credentials.get({signal:controller.signal,publicKey:{
-            ...common,rpId:rp,allowCredentials:[{type:"public-key",id:decode(stored.id),transports:["internal"]}]
-          }});
-      if (!current()) return;
-      const response = credential.response;
-      const client = JSON.parse(new TextDecoder().decode(response.clientDataJSON));
-      const auth = new Uint8Array(enroll ? response.getAuthenticatorData() : response.authenticatorData);
-      if (client.type!==(enroll?"webauthn.create":"webauthn.get") ||
-          client.challenge!==encode(challenge) || client.origin!==location.origin || client.crossOrigin ||
-          auth.length<37 || (auth[32]&5)!==5 ||
-          encode(auth.slice(0,32))!==encode(await digest(encoder.encode(rp)))) throw Error();
-      const spki = enroll ? response.getPublicKey() : decode(stored.spki);
-      const publicKey = await crypto.subtle.importKey("spki",spki,{name:"ECDSA",namedCurve:"P-256"},false,["verify"]);
-      if (!enroll) {
-        const signed = new Uint8Array(auth.length+32);
-        signed.set(auth);
-        signed.set(new Uint8Array(await digest(response.clientDataJSON)),auth.length);
-        if (credential.id!==stored.id || !await crypto.subtle.verify(
-            {name:"ECDSA",hash:"SHA-256"},publicKey,signatureBytes(response.signature),signed)) throw Error();
-      }
-      if (!current()) return;
-      if (read()!==active || saved!==localStorage.getItem(bioKey)) return lock();
-      if (enroll) localStorage.setItem(bioKey,JSON.stringify({id:credential.id,spki:encode(spki)}));
-      closeGate();
-    } catch {
-      if (current()) note.textContent = enroll
-        ? "Passkey setup did not finish. Retry or cancel to keep PIN only."
-        : "Face ID did not finish. Retry or enter your PIN.";
-    } finally {
-      if (ticket===epoch) { stopRequest(); go.disabled = false; }
-    }
-  }
-  bio.onclick = () => { if (mode==="unlock" && !request) usePasskey(false); };
-
-  function label() {
-    const action = byId("pinAction");
-    const settings = byId("bioSettings");
-    if (settings) {
-      settings.hidden = !active || !supported;
-      if (active) settings.querySelector("span").textContent = localStorage.getItem(bioKey) ? "Turn off Face ID / passkey" : "Set up Face ID / passkey";
-    }
-    if (action) action.querySelector("span").textContent = active ? "Lock now" : "Set PIN";
-  }
-  function show(next, message) {
-    epoch++;
-    stopRequest();
-    mode = next;
-    bio.hidden = next!=="unlock" || !supported || !localStorage.getItem(bioKey);
-    digits.value = "";
-    go.disabled = false;
-    cancel.hidden = next === "unlock" || next === "error";
-    byId("pinTitle").textContent = {enable:"Set up Face ID",disable:"Turn off Face ID",enroll:"Create a passkey",setup:"Create a PIN",confirm:"Confirm PIN",unlock:"Money Desk locked",error:"Cannot open Money Desk"}[next];
-    go.textContent = {enable:"Continue",disable:"Turn off",enroll:"Create passkey",setup:"Continue",confirm:"Enable lock",unlock:"Unlock",error:"Retry"}[next];
-    digits.hidden = next === "error" || next === "enroll";
-    note.textContent = message;
-    document.documentElement.setAttribute("data-locked","");
-    if (!gate.open) gate.showModal();
-    if (!document.hidden && !bio.hidden) bio.focus();
-    else if (!document.hidden && !digits.hidden) digits.focus();
-  }
-  function closeGate() {
-    epoch++;
-    stopRequest();
-    pending = mode = null;
-    digits.value = "";
-    gate.close();
-    document.documentElement.removeAttribute("data-locked");
-    label();
-  }
-  function error() {
-    pending = null;
-    show("error","Check browser storage and open the app over HTTPS. Your records have not been reset.");
-  }
-  function lock() {
-    pending = null;
-    try {
-      const saved = read();
-      if (!saved && active !== null) return error();
-      if (saved === null) return closeGate();
-      active = saved;
-      label();
-      show("unlock",supported && localStorage.getItem(bioKey) ? "Use Face ID or enter your six-digit PIN." : "Enter your six-digit PIN.");
-    } catch { error(); }
-  }
-  async function derive(pin, salt) {
-    const material = await crypto.subtle.importKey("raw",new TextEncoder().encode(pin),"PBKDF2",false,["deriveBits"]);
-    const bits = await crypto.subtle.deriveBits({name:"PBKDF2",hash:"SHA-256",iterations:600000,salt:new Uint8Array(salt)},material,256);
-    return btoa(String.fromCharCode(...new Uint8Array(bits)));
-  }
-  async function submit() {
-    if (go.disabled || document.hidden) return;
-    if (mode === "enroll") return usePasskey(true);
-    if (mode === "error") return lock();
-    const pin = digits.value;
-    digits.value = "";
-    if (!/^[0-9]{6}$/.test(pin)) {
-      note.textContent = "Use exactly six digits.";
-      return;
-    }
-    if (mode === "setup") {
-      pending = pin;
-      return show("confirm","Enter the same PIN again.");
-    }
-    const creating = mode === "confirm";
-    if (creating && pending !== pin) {
-      pending = null;
-      return show("setup","PINs did not match. Choose six digits again.");
-    }
-    const ticket = epoch;
-    go.disabled = true;
-    try {
-      const delay = JSON.parse(localStorage.getItem(delayKey) || '{"count":0,"until":0}');
-      if (!creating && delay.until > Date.now()) {
-        note.textContent = "Try again in " + Math.ceil((delay.until-Date.now())/1000) + " seconds.";
-        return;
-      }
-      const record = creating ? {salt:Array.from(crypto.getRandomValues(new Uint8Array(16)))} : JSON.parse(active);
-      const hash = await derive(pin,record.salt);
-      // A background transition or a change in another tab invalidates this attempt.
-      if (ticket !== epoch || document.hidden) return;
-      if (read() !== active) return lock();
-      if (creating) {
-        active = JSON.stringify({salt:record.salt,hash});
-        try { localStorage.setItem(key,active); }
-        catch (e) { active = null; throw e; }
-      } else if (hash !== record.hash) {
-        delay.count++;
-        if (delay.count >= 5) delay.until = Date.now()+30000;
-        localStorage.setItem(delayKey,JSON.stringify(delay));
-        note.textContent = delay.count >= 5 ? "Incorrect PIN. Wait 30 seconds." : "Incorrect PIN. Try again.";
-        digits.focus();
-        return;
-      }
-      localStorage.removeItem(delayKey);
-      if (mode==="enable") return show("enroll","Your device may use Face ID, Touch ID or its passcode. Your passkey provider may sync the key. Your Money Desk PIN will still work.");
-      if (mode==="disable") localStorage.removeItem(bioKey);
-      closeGate();
-    } catch { if (ticket === epoch) error(); }
-    finally { if (ticket === epoch) go.disabled = false; }
-  }
-  gate.oncancel = e => { e.preventDefault(); if (!cancel.hidden) closeGate(); };
-  cancel.onclick = closeGate;
-  go.onclick = submit;
-  gate.addEventListener("keydown",e => {
-    e.stopPropagation();
-    if (e.key === "Enter" && e.target === digits) { e.preventDefault(); submit(); }
-  });
-  document.addEventListener("DOMContentLoaded",() => {
-    label();
-    byId("bioSettings").onclick = () => {
-      if (!active || read()!==active) return lock();
-      const remove = !!localStorage.getItem(bioKey);
-      show(remove?"disable":"enable",remove ? "Enter your Money Desk PIN to unlink the passkey here. It remains in your password manager." : "Confirm your Money Desk PIN to add a passkey.");
-    };
-    byId("pinAction").onclick = () => {
-      if (active) return lock();
-      show("setup","Choose six digits. This locks the screen on this device only. Keep a backup. A forgotten PIN cannot be recovered.");
-    };
-  });
-  document.addEventListener("visibilitychange",() => { if (document.hidden) lock(); });
-  window.addEventListener("pagehide",lock);
-  window.addEventListener("pageshow",e => { if (e.persisted) lock(); });
-  window.addEventListener("storage",e => { if (e.key === null || e.key === "mdm_"+key || e.key === "mdm_"+bioKey) lock(); });
-  lock();
-})();
-</script>
 <div class="app">
 <aside class="side">
   <div class="brand"><div class="logo">KD</div><div><b>Money Desk</b><small id="verTag"></small></div></div>
@@ -4304,9 +4060,7 @@ window.__desk={go,setMonth,get month(){return M},renderOverview};
   .nu-log .ts{font-size:10px;letter-spacing:0}
   .nu-log .a{font-size:14px}
 }
-.nu-strip .mdm-more{display:grid}
-.mdm-sheet[aria-label="More"]{max-height:85dvh;overflow-y:auto}
-@media (min-width:701px){.mdm-sheet[aria-label="More"]{left:auto;width:360px}}
+.mdm-more{display:none}
 @media (min-width:701px){ .mdm-jump{display:none!important} }
 .mdm-jump[hidden]{display:none!important}
 .nu-strip .mdm-more.on{color:var(--cyan)}
@@ -4392,7 +4146,7 @@ const svgOf=sel=>{ const b=dk(sel); const s=b&&b.querySelector("svg"); return s?
 
 /* More button in the dock */
 const more=document.createElement("button"); more.type="button"; more.className="mdm-more";
-more.className="nu-ib mdm-more"; more.title="More"; more.setAttribute("aria-label","More");
+more.className="nu-ib mdm-more"; more.title="More";
 more.innerHTML='<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/></svg>';
 strip.appendChild(more);
 
@@ -4404,8 +4158,6 @@ const A=(a,l)=>`<button type="button" data-a="${a}">${svgOf('[data-a="'+a+'"]')}
 const srch=strip.querySelector("#nuK svg"); 
 sh.innerHTML=`<button type="button" class="mdm-search" data-k="1">${srch?srch.outerHTML:""}<span>Search Money Desk</span></button>
  <h4>More</h4><div class="mdm-g mdm-g4">${P("expend","Plan")}${A("budgets","Budgets")}${A("settings","Settings")}${A("load","Load SMS")}</div>
- <button type="button" class="mdm-search" id="pinAction"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="4" y="10" width="16" height="11" rx="3"/><path d="M8 10V7a4 4 0 0 1 8 0v3M12 14v3"/></svg><span>Set PIN</span></button>
- <button type="button" class="mdm-search" id="bioSettings" hidden><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M3 8V5q0-2 2-2h3m8 0h3q2 0 2 2v3M3 16v3q0 2 2 2h3m8 0h3q2 0 2-2v-3M8 9v1m8-1v1m-4-1v4h-1m-3 2q4 4 8 0"/></svg><span>Set up Face ID / passkey</span></button>
  <h4>Appearance</h4><div class="mdm-look"><button type="button" data-l="light">Day</button><button type="button" data-l="dark">Night</button><button type="button" data-l="auto">Auto</button></div>`;
 document.body.append(bg,sh);
 
