@@ -31,7 +31,10 @@ recovery. Clearing site data removes the lock and can erase unsaved records.
 Set a Money Desk PIN first. In the browser or Home Screen app you normally use,
 open **⋯ More → Set up Face ID / passkey**. Confirm your Money Desk PIN,
 tap **Create passkey** and follow the device prompt. Use **Lock now** to test.
-On the lock screen, tap **Use Face ID / passkey** or enter the six-digit PIN.
+When you open the app or return from the background, Money Desk requests your
+passkey automatically. Your device may still ask for confirmation. If you
+cancel or the browser requires a tap, enter your PIN or tap **Use Face ID / passkey**
+to retry. **Lock now** waits for a tap or PIN so it stays locked.
 
 The device chooses the verification method, which can include Touch ID or
 the device passcode. Money Desk stores the credential ID and public key locally.
